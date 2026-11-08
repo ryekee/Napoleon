@@ -197,6 +197,60 @@ import Testing
     }
 }
 
+@Suite struct EmptyAuxiliaryDialogTests {
+    @Test func dropsTheEmptyInactiveDialogReportedAlongsideTheMainWindow() {
+        #expect(WindowEnumerator.isEmptyAuxiliaryDialog(
+            title: "", childCount: 0,
+            isMinimized: false, isModal: false, isMain: false, isFocused: false
+        ))
+    }
+
+    @Test func keepsDialogsWithContentOrAnActiveWindowRole() {
+        #expect(!WindowEnumerator.isEmptyAuxiliaryDialog(
+            title: "Preferences", childCount: 0,
+            isMinimized: false, isModal: false, isMain: false, isFocused: false
+        ))
+        #expect(!WindowEnumerator.isEmptyAuxiliaryDialog(
+            title: "", childCount: 1,
+            isMinimized: false, isModal: false, isMain: false, isFocused: false
+        ))
+        for flags in [
+            (true, false, false, false),
+            (false, true, false, false),
+            (false, false, true, false),
+            (false, false, false, true)
+        ] {
+            #expect(!WindowEnumerator.isEmptyAuxiliaryDialog(
+                title: "", childCount: 0,
+                isMinimized: flags.0, isModal: flags.1, isMain: flags.2, isFocused: flags.3
+            ))
+        }
+    }
+
+    @Test func incompleteAccessibilityReadsDoNotDiscardADialog() {
+        #expect(!WindowEnumerator.isEmptyAuxiliaryDialog(
+            title: nil, childCount: 0,
+            isMinimized: false, isModal: false, isMain: false, isFocused: false
+        ))
+        #expect(!WindowEnumerator.isEmptyAuxiliaryDialog(
+            title: "", childCount: nil,
+            isMinimized: false, isModal: false, isMain: false, isFocused: false
+        ))
+        let unknownFlags: [(Bool?, Bool?, Bool?, Bool?)] = [
+            (nil, false, false, false),
+            (false, nil, false, false),
+            (false, false, nil, false),
+            (false, false, false, nil)
+        ]
+        for flags in unknownFlags {
+            #expect(!WindowEnumerator.isEmptyAuxiliaryDialog(
+                title: "", childCount: 0,
+                isMinimized: flags.0, isModal: flags.1, isMain: flags.2, isFocused: flags.3
+            ))
+        }
+    }
+}
+
 @Suite struct WindowApplicationIdentityTests {
     @Test func invalidLaunchServicesPIDUsesUniqueWindowOwner() {
         #expect(WindowApplicationIdentity.resolve(reportedPID: -1, matchingOwnerPIDs: [83316]) == 83316)

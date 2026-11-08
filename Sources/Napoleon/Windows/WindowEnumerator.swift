@@ -257,7 +257,7 @@ final class WindowEnumerator: Sendable {
         guard let id = resolver.windowID(for: element),
               let ownerID = Self.modalDialogOwnerID(
                   subrole: Self.stringAttribute(element, kAXSubroleAttribute),
-                  isModal: Self.boolAttribute(element, kAXModalAttribute),
+                  isModal: Self.boolAttribute(element, kAXModalAttribute) ?? false,
                   ownerCandidateIDs: ownerCandidateIDs
               )
         else { return nil }
@@ -310,8 +310,23 @@ final class WindowEnumerator: Sendable {
             return nil
         }
 
-        let title = Self.stringAttribute(element, kAXTitleAttribute) ?? ""
-        let isMinimized = Self.boolAttribute(element, kAXMinimizedAttribute)
+        let axTitle = Self.stringAttribute(element, kAXTitleAttribute)
+        let axMinimized = Self.boolAttribute(element, kAXMinimizedAttribute)
+        // Some apps expose an empty decorative surface as a layer-0 AXDialog.
+        // Only discard it when every AX read confirms that it has no content or active role.
+        if subrole == kAXDialogSubrole, axTitle == "",
+           Self.isEmptyAuxiliaryDialog(
+               title: axTitle,
+               childCount: Self.elementsAttribute(element, kAXChildrenAttribute)?.count,
+               isMinimized: axMinimized,
+               isModal: Self.boolAttribute(element, kAXModalAttribute),
+               isMain: Self.boolAttribute(element, kAXMainAttribute),
+               isFocused: Self.boolAttribute(element, kAXFocusedAttribute)
+           ) {
+            return nil
+        }
+        let title = axTitle ?? ""
+        let isMinimized = axMinimized ?? false
 
         // 尺寸过滤：零尺寸 且 无标题 且 非最小化——大概率是不可见的辅助/装饰窗口。
         if Self.isZeroSize(element), title.isEmpty, !isMinimized {
@@ -368,6 +383,19 @@ final class WindowEnumerator: Sendable {
         return (info, windowID, element)
     }
 
+    static func isEmptyAuxiliaryDialog(
+        title: String?,
+        childCount: Int?,
+        isMinimized: Bool?,
+        isModal: Bool?,
+        isMain: Bool?,
+        isFocused: Bool?
+    ) -> Bool {
+        title == "" && childCount == 0
+            && isMinimized == false && isModal == false
+            && isMain == false && isFocused == false
+    }
+
     // MARK: - AX attribute helpers
 
     private static func stringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
@@ -377,18 +405,18 @@ final class WindowEnumerator: Sendable {
         return value as? String
     }
 
-    private static func boolAttribute(_ element: AXUIElement, _ attribute: String) -> Bool {
+    private static func boolAttribute(_ element: AXUIElement, _ attribute: String) -> Bool? {
         var value: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
-        guard error == .success else { return false }
-        return (value as? Bool) ?? false
+        guard error == .success else { return nil }
+        return value as? Bool
     }
 
     private static func elementsAttribute(_ element: AXUIElement, _ attribute: String) -> [AXUIElement]? {
         var value: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         guard error == .success else { return nil }
-        return value as? [AXUIElement] ?? []
+        return value as? [AXUIElement]
     }
 
     private static func elementAttribute(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
