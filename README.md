@@ -40,8 +40,9 @@ Both switching shortcuts are configurable in Settings.
 - **Window previews.** See the contents of each window, with app icons as a fallback
   when a preview is unavailable.
 - **Optional app grouping.** Keep windows separate or group them by app. In grouped mode,
-  use the current-app shortcut to cycle through the selected app's windows. Clicking ×
-  closes all windows Napoleon recognizes for that app, including those filtered out by search.
+  use the current-app shortcut to cycle through the selected app's windows. Click × to close the
+  window in the front preview. Right-click a grouped card to see the app name and total window
+  count before closing all its windows, including those filtered out by search.
 - **Quick switching.** Release before the display delay to switch without flashing the
   overlay. The default delay is 100 ms and can be adjusted.
 - **Pinyin search.** Match Chinese app names and window titles by Pinyin, such as

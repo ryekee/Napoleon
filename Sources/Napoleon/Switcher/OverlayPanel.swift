@@ -62,14 +62,17 @@ final class OverlayPanel: NSPanel {
 
     /// 在鼠标所在屏居中显示浮层：定位鼠标屏 → 设 frame → 按该屏 backing scale 设
     /// `contentView.layer.contentsScale` → `orderFrontRegardless()` 显示但不激活 App。
-    func present(contentSize: CGSize, topLeft: NSPoint? = nil) {
+    func present(contentSize: CGSize, placementSize: CGSize, topLeft: NSPoint? = nil) {
         let screen = Self.screenUnderMouse()
 
         setContentSize(contentSize)
         let visible = screen.visibleFrame
-        setFrameTopLeftPoint(topLeft ?? NSPoint(
-            x: visible.midX - contentSize.width / 2,
-            y: visible.midY + contentSize.height / 2
+        let preferred = topLeft ?? NSPoint(
+            x: visible.midX - placementSize.width / 2, y: visible.midY + placementSize.height / 2
+        )
+        setFrameTopLeftPoint(NSPoint(
+            x: max(visible.minX, min(preferred.x, visible.maxX - contentSize.width)),
+            y: min(visible.maxY, max(preferred.y, visible.minY + contentSize.height))
         ))
 
         contentView?.wantsLayer = true

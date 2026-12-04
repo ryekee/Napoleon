@@ -173,11 +173,16 @@ final class WindowStore {
         scheduleAudit()
     }
 
-    /// Use the complete registry so a search, minimization or Space filter cannot truncate an app group.
-    func requestClose(_ target: WindowCloseTarget) async {
-        guard closeRequestsInFlight.insert(target).inserted else { return }
-        defer { closeRequestsInFlight.remove(target) }
-        let windows = registry.allWindows.filter(target.includes)
+    func closeTargets(for application: SwitcherApplicationKey) -> Set<WindowCloseTarget> {
+        WindowCloseTarget.snapshot(for: application, in: registry.allWindows)
+    }
+
+    func requestClose(_ targets: Set<WindowCloseTarget>) async {
+        let pending = targets.subtracting(closeRequestsInFlight)
+        guard !pending.isEmpty else { return }
+        closeRequestsInFlight.formUnion(pending)
+        defer { closeRequestsInFlight.subtract(pending) }
+        let windows = registry.allWindows.filter { pending.contains(WindowCloseTarget($0)) }
         var external: [WindowHandle] = []
         var requested = 0
         for window in windows {

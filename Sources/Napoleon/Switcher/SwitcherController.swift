@@ -70,6 +70,13 @@ final class SwitcherController: HotkeyManagerDelegate {
             return item.selectingWindow(id: selectedWindowID)
         }
     }
+    private var unfilteredSearchCount: Int? {
+        guard !query.isEmpty else { return nil }
+        if isApplicationGroupingActive {
+            return Set(baseFiltered.map(SwitcherApplicationKey.init)).count
+        }
+        return baseFiltered.count
+    }
     private var handles: [WindowID: AXUIElement] = [:]
     private var query = ""
     /// 最近一次 `render(...)` 返回的列数，`hotkeyDidMove` 的 `moveInGrid` 要用；
@@ -245,7 +252,7 @@ final class SwitcherController: HotkeyManagerDelegate {
         view.onHover = { [weak self] index in
             guard let self else { return }
             self.selection.select(index)
-            self.switcherView?.updateSelection(self.selection.index)
+            self.switcherView?.updateSelection(self.selection.index, reveal: false)
         }
         view.onClick = { [weak self] index in
             guard let self else { return }
@@ -256,7 +263,11 @@ final class SwitcherController: HotkeyManagerDelegate {
             guard let self, self.shown, self.switcherView === view else { return }
             self.closeLayoutAnchor = NSPoint(x: self.overlay.frame.minX, y: self.overlay.frame.maxY)
             self.windowStore.onWindowListChange = { [weak self] in self?.refreshAfterClose() }
-            Task { [windowStore = self.windowStore] in await windowStore.requestClose(target) }
+            Task { [windowStore = self.windowStore] in await windowStore.requestClose([target]) }
+        }
+        view.onGroupMenu = { [weak self, weak view] application, name, point in
+            guard let self, self.shown, self.switcherView === view else { return }
+            self.showGroupMenu(for: application, name: name, at: point)
         }
         view.onToggleGrouping = { [weak self] in
             self?.toggleApplicationGrouping()
@@ -265,6 +276,7 @@ final class SwitcherController: HotkeyManagerDelegate {
 
         let (cols, size) = view.render(
             items: items,
+            unfilteredCount: unfilteredSearchCount,
             selected: selection.index,
             query: query,
             groupingByApplication: isApplicationGroupingActive,
@@ -275,10 +287,31 @@ final class SwitcherController: HotkeyManagerDelegate {
         columns = cols
 
         overlay.setContentView(view)
-        overlay.present(contentSize: size)
+        overlay.present(contentSize: size, placementSize: view.placementSize)
         view.updateCloseButtonUnderPointer()
 
         fetchThumbnails(for: ordered, token: sessionToken, captureSize: thumbnailCaptureSize(for: style))
+    }
+
+    private func showGroupMenu(for application: SwitcherApplicationKey, name: String, at point: NSPoint) {
+        let targets = windowStore.closeTargets(for: application)
+        guard !targets.isEmpty else { return }
+
+        // Transfer interaction to the native menu. Releasing the switcher's modifier must
+        // neither focus the underlying card nor dismiss the menu while choosing an action.
+        cancelHotkeySession()
+        if shown { handleCancel() }
+        let menu = NSMenu()
+        let title = String(format: String(localized: "Close all windows of %@ (%ld)"), name, targets.count)
+        let item = menu.addItem(withTitle: title, action: #selector(closeGroupFromMenu(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = targets
+        menu.popUp(positioning: nil, at: point, in: nil)
+    }
+
+    @objc private func closeGroupFromMenu(_ item: NSMenuItem) {
+        guard let targets = item.representedObject as? Set<WindowCloseTarget> else { return }
+        Task { [windowStore] in await windowStore.requestClose(targets) }
     }
 
     /// 窗口列表、分组或目标屏幕改变时，重新布局并定位面板。
@@ -286,6 +319,7 @@ final class SwitcherController: HotkeyManagerDelegate {
         guard let view = switcherView else { return }
         let (cols, size) = view.render(
             items: items,
+            unfilteredCount: unfilteredSearchCount,
             selected: selection.index,
             query: query,
             groupingByApplication: isApplicationGroupingActive,
@@ -294,7 +328,7 @@ final class SwitcherController: HotkeyManagerDelegate {
             thumbnailProvider: { [thumbnails] id in thumbnails.cached(id) }
         )
         columns = cols
-        overlay.present(contentSize: size, topLeft: closeLayoutAnchor)
+        overlay.present(contentSize: size, placementSize: view.placementSize, topLeft: closeLayoutAnchor)
         view.updateCloseButtonUnderPointer()
     }
 

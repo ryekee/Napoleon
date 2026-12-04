@@ -69,19 +69,19 @@ enum SwitcherApplicationKey: Hashable {
     }
 }
 
-enum WindowCloseTarget: Hashable {
-    case window(WindowID, ProcessID)
-    case application(SwitcherApplicationKey)
+/// An explicit window identity. A menu captures these before tracking starts so windows
+/// opened later can never become part of the action.
+struct WindowCloseTarget: Hashable {
+    let id: WindowID
+    let pid: ProcessID
 
-    init(_ window: WindowInfo, grouped: Bool) {
-        self = grouped ? .application(SwitcherApplicationKey(window)) : .window(window.id, window.pid)
+    init(_ window: WindowInfo) {
+        id = window.id
+        pid = window.pid
     }
 
-    func includes(_ window: WindowInfo) -> Bool {
-        switch self {
-        case let .window(id, pid): window.id == id && window.pid == pid
-        case let .application(key): SwitcherApplicationKey(window) == key
-        }
+    static func snapshot(for application: SwitcherApplicationKey, in windows: [WindowInfo]) -> Set<Self> {
+        Set(windows.lazy.filter { SwitcherApplicationKey($0) == application }.map(Self.init))
     }
 }
 
@@ -242,13 +242,17 @@ struct SwitcherStyle: Equatable, Sendable {
     }
 }
 
-/// Transparent, layer-backed host for the card `CALayer`s — a dedicated subview added **after**
-/// `effectView` so its layer stacks above the glass (see the note in `SwitcherView.setUp()` for
-/// why this can't just be `SwitcherView`'s own layer). Mirrors `SwitcherView`'s flipped coordinate
-/// space so card frame math in `render(...)` and hit-testing in `cardIndex(at:)` need no
-/// per-view conversion — both views share the same origin, size, and flippedness.
+/// Grid and header geometry both use a top-left origin.
 private final class SwitcherCardHostView: NSView {
     override var isFlipped: Bool { true }
+}
+
+/// Wheel events stay in AppKit’s scroller; card clicks retain the overlay’s selection semantics.
+private final class SwitcherGridScrollView: NSScrollView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { superview?.mouseDown(with: event) }
+    override func mouseUp(with event: NSEvent) { superview?.mouseUp(with: event) }
+    override func rightMouseDown(with event: NSEvent) { superview?.rightMouseDown(with: event) }
 }
 
 /// `NSGlassEffectContainerView.contentView` 默认使用左下角原点；Switcher 其余布局使用左上角
@@ -353,6 +357,7 @@ final class SwitcherView: NSView {
     /// to commit (focus that window).
     var onClick: ((Int) -> Void)?
     var onClose: ((WindowCloseTarget) -> Void)?
+    var onGroupMenu: ((SwitcherApplicationKey, String, NSPoint) -> Void)?
     /// Fires when the top-right quick toggle is clicked.
     var onToggleGrouping: (() -> Void)?
 
@@ -364,10 +369,12 @@ final class SwitcherView: NSView {
     private var groupingButtonSurface: NSView?
     /// Cards live in this view's layer, not `self.layer` — see `setUp()`'s comment for why.
     private let cardHostView = SwitcherCardHostView()
-    /// Display-only search bar text (task UI-Tweak §2) — lives in `cardHostView.layer` (same
-    /// above-the-glass host as the cards, see the note in `setUp()`) so it isn't hidden behind
-    /// `effectView`. Never becomes first responder; `render(query:)` just sets its string every
-    /// call, keystrokes still arrive at `SwitcherController` via the `CGEventTap`.
+    private let gridScrollView = SwitcherGridScrollView()
+    private let gridDocument = SwitcherCardHostView()
+    private let headerView = SwitcherCardHostView()
+    private let emptyLabel = NSTextField(labelWithString: "")
+    /// Center the unfiltered grid on screen, keeping the header at that origin while searching.
+    private(set) var placementSize: CGSize = .zero
     private let searchTextLayer = CATextLayer()
     private let groupingButton = SwitcherGroupingButton(frame: .zero)
     /// One `WindowCardLayer` kept alive per `WindowID` across `render(...)` calls within a
@@ -382,6 +389,7 @@ final class SwitcherView: NSView {
         let frame: CGRect
         let closeTarget: WindowCloseTarget
         let name: String
+        let group: (application: SwitcherApplicationKey, name: String)?
     }
     private var cardRegions: [CardHitRegion] = []
     // Only the two visible back previews need routing; front previews are keyed by cardLayers.
@@ -428,17 +436,33 @@ final class SwitcherView: NSView {
 
         installGlassSurfaces()
 
-        // AppKit always stacks a layer-backed view's SUBVIEWS above that view's own
-        // manually-added sublayers, regardless of `addSubview`/`addSublayer` call order — so
-        // adding card layers directly to `self.layer` (as this used to do) put them BELOW
-        // `effectView`'s subview layer, hiding every card behind the glass. `cardHostView` is a
-        // separate transparent subview added after `effectView`, so it's the topmost subview;
-        // `render(...)` adds card layers to `cardHostView.layer` instead of `self.layer`.
+        gridScrollView.drawsBackground = false
+        gridScrollView.borderType = .noBorder
+        gridScrollView.hasVerticalScroller = true
+        gridScrollView.scrollerStyle = .overlay
+        gridScrollView.autohidesScrollers = true
+        gridScrollView.verticalScrollElasticity = .none
+        gridScrollView.documentView = gridDocument
+        addSubview(gridScrollView)
+        if let selectionSurface {
+            gridDocument.addSubview(selectionSurface)
+        }
         cardHostView.wantsLayer = true
         cardHostView.layer?.backgroundColor = NSColor.clear.cgColor
-        cardHostView.frame = bounds
-        cardHostView.autoresizingMask = [.width, .height]
-        addSubview(cardHostView)
+        gridDocument.addSubview(cardHostView)
+
+        gridScrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(gridDidScroll), name: NSView.boundsDidChangeNotification,
+            object: gridScrollView.contentView
+        )
+
+        headerView.wantsLayer = true
+        addSubview(headerView)
+        emptyLabel.font = .systemFont(ofSize: SwitcherMetrics.searchBarFontSize)
+        emptyLabel.textColor = NSColor(cgColor: style.titleColor)
+        emptyLabel.alignment = .center
+        addSubview(emptyLabel)
 
         selectionOutlineLayer.cornerRadius = SwitcherMetrics.selectionCornerRadius
         selectionOutlineLayer.borderWidth = 2
@@ -449,14 +473,13 @@ final class SwitcherView: NSView {
         selectionOutlineLayer.isHidden = true
         cardHostView.layer?.addSublayer(selectionOutlineLayer)
 
-        // Search bar layers — same host as the cards (above the glass), positioned/updated per
-        // render in `updateSearchBar(query:contentWidth:contentsScale:)`.
+        // Search text stays above the glass while the grid scrolls independently.
         searchTextLayer.fontSize = SwitcherMetrics.searchBarFontSize
         searchTextLayer.font = NSFont.systemFont(ofSize: SwitcherMetrics.searchBarFontSize, weight: .regular)
         searchTextLayer.alignmentMode = .left
         searchTextLayer.truncationMode = .end
         searchTextLayer.isWrapped = false
-        cardHostView.layer?.addSublayer(searchTextLayer)
+        headerView.layer?.addSublayer(searchTextLayer)
 
         groupingButton.isBordered = false
         groupingButton.imagePosition = .imageOnly
@@ -568,6 +591,7 @@ final class SwitcherView: NSView {
     @discardableResult
     func render(
         items: [SwitcherItem],
+        unfilteredCount: Int? = nil,
         selected: Int,
         query: String,
         groupingByApplication: Bool,
@@ -576,16 +600,37 @@ final class SwitcherView: NSView {
         thumbnailProvider: (WindowID) -> CGImage?
     ) -> (columns: Int, contentSize: CGSize) {
         let screen = Self.screenUnderMouse()
-        let layout = Self.computeLayout(
-            count: items.count,
-            maxOverlayWidth: screen.visibleFrame.width * 0.9,
-            style: style
+        let reference = Self.computeLayout(
+            count: unfilteredCount ?? items.count, maxOverlayWidth: screen.visibleFrame.width * 0.9,
+            maxOverlayHeight: screen.visibleFrame.height * 0.9, style: style
         )
-
-        setFrameSize(layout.contentSize)
+        let layout = Self.computeLayout(
+            count: items.count, maxOverlayWidth: screen.visibleFrame.width * 0.9,
+            maxOverlayHeight: screen.visibleFrame.height * 0.9, style: style
+        )
+        placementSize = reference.contentSize
+        let size = CGSize(width: placementSize.width, height: layout.contentSize.height)
+        setFrameSize(size)
+        let gridTop = SwitcherMetrics.containerPadding + SwitcherMetrics.searchBarHeight
+            + SwitcherMetrics.headerGridSpacing - SwitcherMetrics.selectionExpansion
+        headerView.frame = CGRect(x: 0, y: 0, width: size.width, height: gridTop)
+        gridScrollView.frame = CGRect(x: 0, y: gridTop, width: size.width, height: max(0, size.height - gridTop))
+        gridDocument.setFrameSize(CGSize(width: size.width, height: max(0, layout.fullHeight - gridTop)))
+        cardHostView.frame = gridDocument.bounds
+        gridScrollView.isHidden = items.isEmpty
+        emptyLabel.isHidden = !items.isEmpty
+        if items.isEmpty {
+            emptyLabel.stringValue = query.isEmpty
+                ? String(localized: "No windows in this scope")
+                : String(localized: "No matching windows")
+            emptyLabel.frame = CGRect(
+                x: 0, y: gridTop + SwitcherMetrics.selectionExpansion,
+                width: size.width, height: SwitcherMetrics.searchTextHeight
+            )
+        }
         updateHeader(
             query: query,
-            contentWidth: layout.contentSize.width,
+            contentWidth: size.width,
             contentsScale: screen.backingScaleFactor,
             groupingByApplication: groupingByApplication,
             showsGroupingToggle: showsGroupingToggle
@@ -602,8 +647,7 @@ final class SwitcherView: NSView {
             let col = i % columns
             let origin = CGPoint(
                 x: SwitcherMetrics.containerPadding + CGFloat(col) * style.cardStride.width,
-                y: SwitcherMetrics.containerPadding + SwitcherMetrics.searchBarHeight
-                    + SwitcherMetrics.headerGridSpacing + CGFloat(row) * style.cardStride.height
+                y: SwitcherMetrics.selectionExpansion + CGFloat(row) * style.cardStride.height
             )
             let cardFrame = CGRect(origin: origin, size: style.cardSize)
             usedIDs.insert(window.id)
@@ -633,8 +677,9 @@ final class SwitcherView: NSView {
             )
             cardRegions.append(CardHitRegion(
                 frame: cardFrame,
-                closeTarget: WindowCloseTarget(window, grouped: groupingByApplication),
-                name: groupingByApplication || window.title.isEmpty ? window.appName : window.title
+                closeTarget: WindowCloseTarget(window),
+                name: window.title.isEmpty ? window.appName : window.title,
+                group: groupingByApplication ? (SwitcherApplicationKey(window), window.appName) : nil
             ))
         }
 
@@ -654,7 +699,7 @@ final class SwitcherView: NSView {
         }
 
         lastHoverIndex = nil // card identities under the cursor may have shifted; re-establish on next mouse event
-        return (columns: layout.columns, contentSize: layout.contentSize)
+        return (columns: layout.columns, contentSize: size)
     }
 
     /// Positions and re-strings the display-only search bar for this render pass. `contentWidth`
@@ -784,7 +829,7 @@ final class SwitcherView: NSView {
         }
     }
 
-    func updateSelection(_ selected: Int) {
+    func updateSelection(_ selected: Int, reveal: Bool = true) {
         if lastHoverIndex != selected { lastHoverIndex = nil }
         guard cardRegions.indices.contains(selected) else {
             selectionSurface?.isHidden = true
@@ -795,6 +840,9 @@ final class SwitcherView: NSView {
             dx: -SwitcherMetrics.selectionExpansion,
             dy: -SwitcherMetrics.selectionExpansion
         )
+        if reveal && !gridDocument.visibleRect.contains(frame) {
+            gridDocument.scrollToVisible(frame)
+        }
         selectionSurface?.frame = frame
         selectionSurface?.isHidden = false
 
@@ -811,6 +859,7 @@ final class SwitcherView: NSView {
         let columns: Int
         let rows: Int
         let contentSize: CGSize
+        let fullHeight: CGFloat
     }
 
     /// `maxCols = max(1, floor(maxOverlayWidth / cardStride.width))`, `columns = min(n, maxCols)`,
@@ -825,18 +874,20 @@ final class SwitcherView: NSView {
     ///
     /// Task UI-Tweak: non-empty layouts include `SwitcherMetrics.searchBarHeight` and
     /// `SwitcherMetrics.headerGridSpacing` above the card grid. The empty case still reserves the
-    /// fixed search-bar band, but has no grid to separate from it.
+    /// fixed search-bar band plus one line for the empty state.
     /// `nonisolated`: pure function, touches no `@MainActor` state — lets it (and its unit tests)
     /// be called from a plain synchronous, non-main-actor context without needing `await`.
     nonisolated static func computeLayout(
         count: Int,
         maxOverlayWidth: CGFloat,
+        maxOverlayHeight: CGFloat = .greatestFiniteMagnitude,
         style: SwitcherStyle = .default
     ) -> LayoutResult {
         guard count > 0 else {
             let width = max(SwitcherMetrics.containerPadding * 2, SwitcherMetrics.minPanelContentWidth)
             let height = SwitcherMetrics.containerPadding * 2 + SwitcherMetrics.searchBarHeight
-            return LayoutResult(columns: 0, rows: 0, contentSize: CGSize(width: width, height: height))
+                + SwitcherMetrics.headerGridSpacing + SwitcherMetrics.searchTextHeight
+            return LayoutResult(columns: 0, rows: 0, contentSize: CGSize(width: min(width, maxOverlayWidth), height: min(height, maxOverlayHeight)), fullHeight: height)
         }
 
         let maxCols = max(1, Int((maxOverlayWidth / style.cardStride.width).rounded(.down)))
@@ -851,7 +902,7 @@ final class SwitcherView: NSView {
         let height = CGFloat(rows) * style.cardStride.height - SwitcherMetrics.cardSpacing
             + SwitcherMetrics.containerPadding * 2 + SwitcherMetrics.searchBarHeight
             + SwitcherMetrics.headerGridSpacing
-        return LayoutResult(columns: columns, rows: rows, contentSize: CGSize(width: width, height: height))
+        return LayoutResult(columns: columns, rows: rows, contentSize: CGSize(width: width, height: min(height, maxOverlayHeight)), fullHeight: height)
     }
 
     // MARK: - Mouse hit testing
@@ -887,6 +938,13 @@ final class SwitcherView: NSView {
         }
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let index = cardIndex(at: point), let group = cardRegions[index].group,
+              let window else { return }
+        onGroupMenu?(group.application, group.name, window.convertPoint(toScreen: event.locationInWindow))
+    }
+
     private func handleHover(_ event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let index = cardIndex(at: point)
@@ -915,7 +973,22 @@ final class SwitcherView: NSView {
     }
 
     private func cardIndex(at point: CGPoint) -> Int? {
-        cardRegions.firstIndex { $0.frame.contains(point) }
+        guard gridScrollView.frame.contains(point) else { return nil }
+        let documentPoint = gridDocument.convert(point, from: self)
+        return cardRegions.firstIndex { $0.frame.contains(documentPoint) }
+    }
+
+    /// Card gestures belong to the panel. Native buttons and the scroller retain their own events.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        if hit is NSButton || hit is NSScroller { return hit }
+        if hit.isDescendant(of: gridScrollView) { return gridScrollView }
+        return self
+    }
+
+    @objc private func gridDidScroll() {
+        lastHoverIndex = nil
+        updateCloseButtonUnderPointer()
     }
 
     /// Searching or regrouping can move the panel beneath a stationary pointer.
@@ -934,13 +1007,7 @@ final class SwitcherView: NSView {
         }
         guard let region else { return }
         if closeButton == nil {
-            let label: String
-            switch region.closeTarget {
-            case .window:
-                label = String(format: String(localized: "Close window “%@”"), region.name)
-            case .application:
-                label = String(format: String(localized: "Close all windows of %@"), region.name)
-            }
+            let label = String(format: String(localized: "Close window “%@”"), region.name)
             let button = SwitcherButton(frame: .zero)
             button.isBordered = false
             button.refusesFirstResponder = true
@@ -952,7 +1019,7 @@ final class SwitcherView: NSView {
             button.setAccessibilityLabel(label)
             button.target = self
             button.action = #selector(closeHoveredWindow(_:))
-            addSubview(button)
+            cardHostView.addSubview(button)
             closeButton = button
         }
         closeButton?.frame = CGRect(origin: region.frame.origin, size: CGSize(width: 24, height: 24))

@@ -1,6 +1,64 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "No matching windows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching windows"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的窗口"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有符合的視窗"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一致するウインドウがありません"
+          }
+        }
+      }
+    },
+    "No windows in this scope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No windows in this scope"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前范围内没有窗口"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前範圍內沒有視窗"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在の範囲にウインドウがありません"
+          }
+        }
+      }
+    },
     "A diagnostic report is already being prepared.": {
       "extractionState": "manual",
       "localizations": {
@@ -900,31 +958,31 @@
         }
       }
     },
-    "Close all windows of %@": {
+    "Close all windows of %@ (%ld)": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Close all windows of %@"
+            "value": "Close all windows of %@ (%ld)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "关闭 %@ 的所有窗口"
+            "value": "关闭 %1$@ 的全部 %2$ld 个窗口"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "關閉 %@ 的所有視窗"
+            "value": "關閉 %1$@ 的全部 %2$ld 個視窗"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ のすべてのウインドウを閉じる"
+            "value": "%1$@ の全 %2$ld 個のウインドウを閉じる"
           }
         }
       }

@@ -1,3 +1,4 @@
+import AppKit
 import NapoleonCore
 import Testing
 @testable import Napoleon
@@ -42,13 +43,13 @@ import Testing
 
     @Test func closeOnAWindowRequiresBothWindowIDAndOwner() {
         let clicked = window(id: 1, pid: 10, bundleID: "a")
-        let target = WindowCloseTarget(clicked, grouped: false)
-        #expect(target.includes(clicked))
-        #expect(!target.includes(window(id: 2, pid: 10, bundleID: "a")))
-        #expect(!target.includes(window(id: 1, pid: 11, bundleID: "a")))
+        let target = WindowCloseTarget(clicked)
+        #expect(target == WindowCloseTarget(clicked))
+        #expect(target != WindowCloseTarget(window(id: 2, pid: 10, bundleID: "a")))
+        #expect(target != WindowCloseTarget(window(id: 1, pid: 11, bundleID: "a")))
     }
 
-    @Test func closingASearchedGroupIncludesWindowsOutsideTheResults() {
+    @Test func searchedGroupClosesOnlyThePreviewUnlessTheBatchMenuIsChosen() {
         var minimized = window(id: 3, pid: 11, bundleID: "a")
         minimized.isMinimized = true
         let all = [
@@ -59,14 +60,59 @@ import Testing
         let visible = WindowFilter.apply(all, mode: .allWindows, scope: .init())
         let results = WindowFilter.search(visible, query: "Match")
         let first = SwitcherItem.make(from: results, groupByApplication: true)[0]
-        let target = WindowCloseTarget(first.primary, grouped: true)
-        #expect(all.filter(target.includes).map(\.id) == [1, 3])
+        let single = WindowCloseTarget(first.primary)
+        #expect(all.filter { WindowCloseTarget($0) == single }.map(\.id) == [1])
+        let batch = WindowCloseTarget.snapshot(for: SwitcherApplicationKey(first.primary), in: all)
+        #expect(batch == [single, WindowCloseTarget(minimized)])
+        #expect(!batch.contains(WindowCloseTarget(window(id: 4, pid: 10, bundleID: "a"))))
+        #expect(!batch.contains(WindowCloseTarget(window(id: 3, pid: 12, bundleID: "a"))))
+    }
+
+    @MainActor @Test func groupedCardButtonClosesItsCycledFrontPreviewAndRightClickOffersTheGroup() throws {
+        let first = window(id: 1, pid: 10, bundleID: "a", title: "One")
+        let front = window(id: 2, pid: 10, bundleID: "a", title: "Two")
+        let view = SwitcherView(frame: .zero)
+        let panel = OverlayPanel()
+        panel.contentView = view
+        let layout = view.render(items: [SwitcherItem([first, front], primaryIndex: 1)], selected: 0,
+                                 query: "", groupingByApplication: true, showsGroupingToggle: true,
+                                 iconProvider: { _ in nil }, thumbnailProvider: { _ in nil })
+        panel.setContentSize(layout.contentSize)
+        view.layoutSubtreeIfNeeded()
+        let point = view.convert(NSPoint(x: layout.contentSize.width / 2, y: layout.contentSize.height / 2), to: nil)
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                            windowNumber: panel.windowNumber, context: nil, eventNumber: 1,
+                                            clickCount: 1, pressure: 0))
+        }
+
+        var closed: WindowCloseTarget?
+        var group: SwitcherApplicationKey?
+        view.onClose = { closed = $0 }
+        view.onGroupMenu = { key, _, _ in group = key }
+        view.mouseMoved(with: try event(.mouseMoved))
+        func closeButton(in parent: NSView) -> NSButton? {
+            if let button = parent as? NSButton, button.toolTip?.contains(front.title) == true { return button }
+            return parent.subviews.lazy.compactMap { closeButton(in: $0) }.first
+        }
+        let close = try #require(closeButton(in: view))
+        close.performClick(nil)
+        #expect(closed == WindowCloseTarget(front))
+        #expect(group == nil)
+        closed = nil
+        view.rightMouseDown(with: try event(.rightMouseDown))
+        #expect(closed == nil)
+        #expect(group == SwitcherApplicationKey(front))
     }
 
     @Test func closingAnUnbundledGroupMatchesOnlyItsPID() {
-        let target = WindowCloseTarget(window(id: 1, pid: 10, bundleID: nil), grouped: true)
-        #expect(target.includes(window(id: 2, pid: 10, bundleID: "")))
-        #expect(!target.includes(window(id: 3, pid: 20, bundleID: nil)))
+        let windows = [
+            window(id: 1, pid: 10, bundleID: nil),
+            window(id: 2, pid: 10, bundleID: ""),
+            window(id: 3, pid: 20, bundleID: nil)
+        ]
+        let targets = WindowCloseTarget.snapshot(for: SwitcherApplicationKey(windows[0]), in: windows)
+        #expect(targets == Set(windows.prefix(2).map(WindowCloseTarget.init)))
     }
 
     @Test func cyclingPrimaryKeepsStableCardIdentityAndWraps() {

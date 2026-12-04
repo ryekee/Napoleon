@@ -22,7 +22,9 @@ import NapoleonCore
             return own + (layer.sublayers ?? []).reduce(0) { $0 + countImages(in: $1) }
         }
         func card() throws -> WindowCardLayer {
-            let sublayers: [CALayer] = view.subviews.flatMap { $0.layer?.sublayers ?? [] }
+            let scrollView = try #require(view.subviews.compactMap { $0 as? NSScrollView }.first)
+            let document = try #require(scrollView.documentView)
+            let sublayers: [CALayer] = document.subviews.flatMap { $0.layer?.sublayers ?? [] }
             let firstCard = sublayers.compactMap { $0 as? WindowCardLayer }.first
             return try #require(firstCard)
         }
@@ -85,7 +87,45 @@ import NapoleonCore
         #expect(result.contentSize == CGSize(
             width: SwitcherMetrics.minPanelContentWidth,
             height: SwitcherMetrics.containerPadding * 2 + SwitcherMetrics.searchBarHeight
+                + SwitcherMetrics.headerGridSpacing + SwitcherMetrics.searchTextHeight
         ))
+    }
+
+    @Test func capsViewportWhileRetainingAllRows() {
+        let grid = SwitcherView.computeLayout(count: 25, maxOverlayWidth: 1152, maxOverlayHeight: 720)
+        #expect(grid.rows == 5)
+        #expect(grid.contentSize.height == 720)
+        #expect(grid.fullHeight == 914)
+    }
+
+    @MainActor @Test func searchKeepsPlacementAndRevealsTheSelectedRow() throws {
+        let view = SwitcherView(frame: .zero)
+        let windows = (1...200).map {
+            SwitcherItem([WindowInfo(id: UInt32($0), pid: 1, appName: "App", appBundleID: nil, title: "Window")])
+        }
+        func render(_ items: [SwitcherItem], query: String) -> CGSize {
+            view.render(items: items, unfilteredCount: windows.count, selected: 0, query: query,
+                        groupingByApplication: false, showsGroupingToggle: true,
+                        iconProvider: { _ in nil }, thumbnailProvider: { _ in nil }).contentSize
+        }
+        let initial = render(windows, query: "")
+        let scroll = try #require(view.subviews.compactMap { $0 as? NSScrollView }.first)
+        view.updateSelection(windows.count - 1)
+        #expect(scroll.contentView.bounds.minY > 0)
+        view.updateSelection(0)
+        #expect(scroll.contentView.bounds.minY == 0)
+        let filtered = render([windows[0]], query: "App")
+        let empty = render([], query: "Missing")
+        #expect(initial.width == filtered.width)
+        #expect(empty.width == filtered.width)
+        #expect(empty.height < filtered.height)
+        #expect(view.placementSize == initial)
+        let label = try #require(view.subviews.compactMap { $0 as? NSTextField }.first)
+        #expect(!label.isHidden)
+        #expect(label.stringValue == String(localized: "No matching windows"))
+        _ = render(windows, query: "")
+        #expect(label.isHidden)
+        #expect(view.placementSize == initial)
     }
 
     @Test func exactMultipleOfCardStrideRoundsToThatManyColumns() {

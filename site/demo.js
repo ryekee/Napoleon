@@ -64,7 +64,16 @@ function render(announce = true) {
   modes.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mode === mode)));
   if (announce) {
     const current = groups[selected];
-    status.textContent = current ? strings.selected.replace('{title}', current[(stackPositions.get(current[0].app) || 0) % current.length].title) : strings.empty;
+    if (current) {
+      const sample = current[(stackPositions.get(current[0].app) || 0) % current.length];
+      status.textContent = strings.selected.replace('{title}', sample.title);
+    } else {
+      // The empty message is already visible inside the grid. Announce it once here.
+      const announcement = document.createElement('span');
+      announcement.className = 'sr-only';
+      announcement.textContent = strings.empty;
+      status.replaceChildren(announcement);
+    }
   }
 }
 
