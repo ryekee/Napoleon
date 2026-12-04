@@ -51,6 +51,16 @@ final class SettingsWindowController: NSObject, NSToolbarDelegate, NSWindowDeleg
                 self?.resizeWindow(for: tab, animated: true)
             }
             .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification, object: NSApp)
+            .sink { [weak self] _ in self?.applyActivationPolicy(settingsVisible: false) }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification, object: NSApp)
+            .sink { [weak self] _ in
+                guard let self, let window, window.isVisible, !window.isMiniaturized else { return }
+                applyActivationPolicy(settingsVisible: true)
+            }
+            .store(in: &cancellables)
     }
 
     /// 显示设置窗口：首次调用建窗，之后复用同一个（不会开出第二个）。
@@ -69,7 +79,7 @@ final class SettingsWindowController: NSObject, NSToolbarDelegate, NSWindowDeleg
         onVisibilityChanged?(true, nil)
     }
 
-    /// 切换进程的 activation policy——**只为了 Dock 图标**，条件是「设置窗口正处于前台」。
+    /// 设置窗口可见且 Napoleon 在前台时，显示 Dock 图标。
     ///
     /// 平时 Napoleon 是 `.accessory`（对应 Info.plist 的 `LSUIElement`）：没有 Dock 图标、
     /// 不参与前台切换——菜单栏工具该有的样子。设置窗口在前台时它是一扇普通窗口，Dock 里理应有
@@ -78,14 +88,17 @@ final class SettingsWindowController: NSObject, NSToolbarDelegate, NSWindowDeleg
     /// **不能一直保持 `.regular`**（最初就是这么写的，导致了一个严重回归）：普通 App 在自己不
     /// 处于前台时无权激活别的 App（macOS 14 协作式激活的防抢焦点规则），而 Napoleon 恰恰总是在
     /// 后台完成激活——切换器会因此彻底失效，目标窗口只升到「次前台」。所以绑定的是**前台状态**
-    /// 而不是「窗口是否存在」：窗口失去 key、或被 `WindowFocuser` 切去别的 App 时都会降回
-    /// `.accessory`。设置窗口出现在切换器列表里则与策略无关，由 `WindowEnumerator` 无条件纳入
+    /// 而不是「窗口是否存在」：Napoleon 退到后台或被 `WindowFocuser` 切去别的 App 时都会降回
+    /// `.accessory`。应用内窗口之间切换焦点时，进程仍可保持前台身份。
+    /// 设置窗口出现在切换器列表里则与策略无关，由 `WindowEnumerator` 无条件纳入
     /// 自身进程来保证。
     ///
     /// **策略变化不产生任何系统通知**（既不是 launch 也不是 terminate），所以窗口开/关时要显式
     /// 请求一次窗口列表刷新，否则设置窗口要么进不了列表，要么关掉之后还赖在列表里。
     private func applyActivationPolicy(settingsVisible: Bool) {
-        NSApp.setActivationPolicy(settingsVisible ? .regular : .accessory)
+        let policy: NSApplication.ActivationPolicy = settingsVisible ? .regular : .accessory
+        guard NSApp.activationPolicy() != policy else { return }
+        NSApp.setActivationPolicy(policy)
         guard settingsVisible else { return }
 
         // Dock tile 的图标要**显式喂**给 AppKit。运行时才从 `.accessory` 提升上来的进程，
@@ -119,13 +132,7 @@ final class SettingsWindowController: NSObject, NSToolbarDelegate, NSWindowDeleg
         applyActivationPolicy(settingsVisible: true)
     }
 
-    /// 设置窗口失去 key——降回 `.accessory`。
-    ///
-    /// 少了这一条，「用户不关设置窗口、直接用系统 Cmd+Tab 或点 Dock 切到别的 App」这条路径会让
-    /// Napoleon 停在「`.regular` 且不在前台」——正是 `applyActivationPolicy` 文档里标为严重回归的
-    /// 那个状态（普通 App 不在前台时无权激活别的 App，切换器失效）。`WindowFocuser` 在切走时的
-    /// 那次降级只覆盖「经由 Napoleon 切换器切走」，覆盖不到系统自己的切换。
-    func windowDidResignKey(_ notification: Notification) {
+    func windowDidMiniaturize(_ notification: Notification) {
         applyActivationPolicy(settingsVisible: false)
     }
 

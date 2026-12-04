@@ -1,4 +1,5 @@
 import Foundation
+import Sparkle
 import Testing
 @testable import Napoleon
 
@@ -17,5 +18,41 @@ import Testing
         #expect(app.object(forInfoDictionaryKey: "SUVerifyUpdateBeforeExtraction") as? Bool == true)
         #expect(app.object(forInfoDictionaryKey: "SUEnableAutomaticChecks") as? Bool == false)
         #expect(app.object(forInfoDictionaryKey: "SUAllowsAutomaticUpdates") as? Bool == false)
+    }
+
+    @Test func currentVersionIsReportedInlineAndSurvivesSparkleDismissal() {
+        let driver = SettingsUpdateDriver(hostBundle: .main, delegate: nil)
+        var statuses: [UpdateCheckStatus] = []
+        driver.onStatusChange = { statuses.append($0) }
+        driver.showUserInitiatedUpdateCheck(cancellation: {})
+
+        var acknowledged = false
+        let latest = NSError(domain: SUSparkleErrorDomain, code: 1001, // SUNoUpdateError
+                             userInfo: [SPUNoUpdateFoundReasonKey: SPUNoUpdateFoundReason.onLatestVersion.rawValue])
+        driver.showUpdateNotFoundWithError(latest) { acknowledged = true }
+        driver.dismissUpdateInstallation()
+
+        #expect(acknowledged)
+        #expect(statuses == [.checking, .upToDate])
+    }
+
+    @Test func cancellationClearsProgressAndCheckErrorsStayInline() {
+        let driver = SettingsUpdateDriver(hostBundle: .main, delegate: nil)
+        var statuses: [UpdateCheckStatus] = []
+        driver.onStatusChange = { statuses.append($0) }
+        var cancellations = 0
+        driver.showUserInitiatedUpdateCheck { cancellations += 1 }
+        driver.cancelCheck()
+        driver.dismissUpdateInstallation()
+        driver.cancelCheck()
+        #expect(cancellations == 1)
+        #expect(statuses == [.checking, .idle])
+
+        driver.showUserInitiatedUpdateCheck(cancellation: {})
+        let issue = NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet,
+                            userInfo: [NSLocalizedDescriptionKey: "Connection unavailable"])
+        driver.showUpdaterError(issue, acknowledgement: {})
+        driver.dismissUpdateInstallation()
+        #expect(statuses == [.checking, .idle, .checking, .failed("Connection unavailable")])
     }
 }

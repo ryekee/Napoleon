@@ -202,16 +202,40 @@ struct AboutView: View {
     // MARK: - 更新
 
     private var updateSection: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Label("Software Update", systemImage: "arrow.triangle.2.circlepath")
+        let checking = updateChecker.status == .checking
+        return HStack {
+            updateStatusLabel
             Spacer()
-            SettingsActionButton(action: updateChecker.check) {
-                Text("Check for Updates")
+            SettingsActionButton(action: checking ? updateChecker.cancelCheck : updateChecker.check) {
+                if checking {
+                    Text("Cancel")
+                } else {
+                    Text("Check for Updates")
+                }
             }
-            .accessibilityIdentifier("about.checkForUpdates")
-            .disabled(!updateChecker.canCheckForUpdates)
+            .accessibilityIdentifier(checking ? "about.cancelUpdateCheck" : "about.checkForUpdates")
+            .disabled(!checking && !updateChecker.canCheckForUpdates)
         }
         .padding(20)
+    }
+
+    @ViewBuilder
+    private var updateStatusLabel: some View {
+        switch updateChecker.status {
+        case .idle:
+            Label("Software Update", systemImage: "arrow.triangle.2.circlepath")
+        case .checking:
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("Checking…")
+            }
+        case .upToDate:
+            Label("You are up to date", systemImage: "checkmark.circle")
+        case .failed(let message):
+            Label(message, systemImage: "exclamationmark.triangle")
+                .lineLimit(1)
+                .help(message)
+        }
     }
 
     // MARK: - 诊断
