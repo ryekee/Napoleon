@@ -88,6 +88,13 @@ final class OverlayPanel: NSPanel {
         orderOut(nil)
     }
 
+    func popUpContextMenu(_ menu: NSMenu, at point: NSPoint) {
+        // The native menu can extend beyond the panel. Its clicks belong to the menu.
+        stopOutsideClickMonitoring()
+        defer { if isVisible { startOutsideClickMonitoring() } }
+        menu.popUp(positioning: nil, at: point, in: nil)
+    }
+
     /// 同时安装 global + local monitor：
     /// - global 覆盖点到其它 App / 桌面；
     /// - local 覆盖点到 Napoleon 自己的设置窗等区域。

@@ -39,8 +39,7 @@ protocol HotkeyManagerDelegate: AnyObject {
 /// - `allWindowsChord`/`currentAppChord`（合并存于 `chordState`）是唯一跨线程共享的可变状态（主线程
 ///   `updateChords` 写，tap 线程回调读），用 `OSAllocatedUnfairLock` 保护；每次 session-外判定读取时
 ///   做一次性快照，避免持锁跨越两次比较。
-/// - delegate 回调一律在主线程：tap 线程通过 `DispatchQueue.main.async` 派发；本来就在主线程的
-///   `cancelActiveSession()` 可直接通知。tap 线程不直接碰 delegate / UI。
+/// - delegate 回调一律通过 `DispatchQueue.main.async` 派发。tap 线程不直接碰 delegate / UI。
 final class HotkeyManager {
     weak var delegate: HotkeyManagerDelegate?
 
@@ -56,6 +55,26 @@ final class HotkeyManager {
     /// session——否则用户在设置里想录 Cmd+Tab 时，按下的那一刻就被我们自己的 tap 吞掉当成一次
     /// 切换触发，录制器永远收不到这个组合键。
     private let suspendedState = OSAllocatedUnfairLock(initialState: false)
+
+    private enum ContextMenuInput {
+        case inactive
+        case tracking
+        case dismissed
+    }
+
+    private let contextMenuInput = OSAllocatedUnfairLock(initialState: ContextMenuInput.inactive)
+
+    /// Give AppKit the menu's keystrokes. If the chord ends during tracking, Escape can
+    /// still dismiss the mouse-operable switcher after the menu exits.
+    func setContextMenuTracking(_ tracking: Bool) {
+        contextMenuInput.withLock { state in
+            if tracking {
+                state = .tracking
+            } else if state == .tracking {
+                state = .dismissed
+            }
+        }
+    }
 
     // MARK: - Tap thread lifecycle (touched from main thread in start()/stop(); the CFMachPort/RunLoop
     // fields themselves are only written on the tap thread, and only read back on the main thread after
@@ -116,14 +135,11 @@ final class HotkeyManager {
         suspendedState.withLock { $0 = suspended }
     }
 
-    /// UI（目前是点击 switcher 外部）请求取消时，统一终止 tap 线程里的 modal session，并通知
-    /// delegate 收起界面。
-    ///
-    /// 不能只让 Controller 清空列表：那样 `sessionActive` 会一直保持到 Cmd 松开，期间所有按键仍被
-    /// 吞掉，松开后还会额外派发一次 commit。这里先在主线程通过唯一的 delegate cancel 回调收起
-    /// UI，再把 tap 状态修改调度回拥有它的 run loop，不跨线程直接写。
+    /// The controller dismisses its panel independently. Cancel only the matching tap
+    /// session so a mouse action cannot leave keys captured until the modifier is released.
     func cancelActiveSession() {
         dispatchPrecondition(condition: .onQueue(.main))
+        contextMenuInput.withLock { $0 = .inactive }
         guard let runLoop = tapThreadRunLoop else { return }
         guard let requestedSessionID = activeSessionIDState.withLock({ state -> UInt64? in
             let id = state
@@ -132,7 +148,6 @@ final class HotkeyManager {
         }) else {
             return
         }
-        delegate?.hotkeyDidCancel()
         CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
             guard let self,
                   self.sessionActive,
@@ -277,7 +292,7 @@ final class HotkeyManager {
 
     // MARK: - Callback logic (invoked from the C trampoline below; always runs on the tap thread)
 
-    fileprivate func handleTapEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    func handleTapEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             Self.logger.warning("Tap disabled (rawValue=\(type.rawValue, privacy: .public)) — re-enabling")
             if let tap {
@@ -299,10 +314,23 @@ final class HotkeyManager {
 
         let keyCode = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
         let flags = UInt(event.flags.rawValue)
+        let menuInput = contextMenuInput.withLock { $0 }
+
+        if menuInput == .tracking {
+            if type == .flagsChanged, let chord = currentChord, (flags & chord.modifiers) != chord.modifiers {
+                endSession()
+            }
+            return Unmanaged.passUnretained(event)
+        }
 
         if !sessionActive {
             let chords = snapshotChords()
             if type == .keyDown {
+                if menuInput == .dismissed, Int(keyCode) == kVK_Escape {
+                    contextMenuInput.withLock { $0 = .inactive }
+                    dispatch { $0.hotkeyDidCancel() }
+                    return nil
+                }
                 if chords.allWindows.matches(keyCode: keyCode, flags: flags) {
                     beginSession(trigger: .allWindows, chord: chords.allWindows)
                     return nil
@@ -407,6 +435,7 @@ final class HotkeyManager {
             currentChord = nil
             currentSessionID = nil
             activeSessionIDState.withLock { $0 = nil }
+            contextMenuInput.withLock { $0 = .inactive }
             dispatch { $0.hotkeyDidCancel() }
         case kVK_Delete:
             dispatch { $0.hotkeyDidDeleteChar() }
@@ -464,6 +493,7 @@ final class HotkeyManager {
     }
 
     private func beginSession(trigger: HotkeyTrigger, chord: Chord) {
+        contextMenuInput.withLock { $0 = .inactive }
         sessionActive = true
         currentTrigger = trigger
         currentChord = chord
@@ -489,8 +519,15 @@ final class HotkeyManager {
         currentChord = nil
         currentSessionID = nil
         activeSessionIDState.withLock { $0 = nil }
+        let shouldCommit = contextMenuInput.withLock { state in
+            guard state != .tracking else { return false }
+            state = .inactive
+            return true
+        }
+        guard shouldCommit else { return }
         DispatchQueue.main.async { [weak self] in
-            self?.delegate?.hotkeyDidCommit()
+            guard let self, self.contextMenuInput.withLock({ $0 == .inactive }) else { return }
+            self.delegate?.hotkeyDidCommit()
         }
     }
 

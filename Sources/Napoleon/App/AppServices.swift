@@ -80,6 +80,7 @@ final class AppServices {
             settings: settings,
             overlay: overlay,
             cancelHotkeySession: { [hotkey] in hotkey.cancelActiveSession() },
+            setContextMenuTracking: { [hotkey] in hotkey.setContextMenuTracking($0) },
             recordSearch: { [diagnostics] query, results in
                 diagnostics.recordSearch(query: query, results: results)
             }

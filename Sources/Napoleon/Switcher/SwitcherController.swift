@@ -49,6 +49,7 @@ final class SwitcherController: HotkeyManagerDelegate {
     private let settings: SettingsStore
     private let overlay: OverlayPanel
     private let cancelHotkeySession: () -> Void
+    private let setContextMenuTracking: (Bool) -> Void
     private let recordSearch: (String, [WindowInfo]) -> Void
 
     // MARK: - Session state（一次 trigger→commit/cancel 有效，见类型头注释）
@@ -92,6 +93,7 @@ final class SwitcherController: HotkeyManagerDelegate {
     private var switcherView: SwitcherView?
     /// Keep the same grid cell under the pointer as closing windows shrinks the panel.
     private var closeLayoutAnchor: NSPoint?
+    private var isTrackingGroupMenu = false
     /// 显示延迟到点前挂起的 `present()` 调用；下一次 trigger、字符输入触发的立即 present、
     /// 或者 commit/cancel 都会 `cancel()` 它，防止过期触发（重复 present 或在会话已经清空后
     /// 把面板重新弹出来）。
@@ -109,6 +111,7 @@ final class SwitcherController: HotkeyManagerDelegate {
         settings: SettingsStore,
         overlay: OverlayPanel,
         cancelHotkeySession: @escaping () -> Void,
+        setContextMenuTracking: @escaping (Bool) -> Void,
         recordSearch: @escaping (String, [WindowInfo]) -> Void = { _, _ in }
     ) {
         self.windowStore = windowStore
@@ -116,6 +119,7 @@ final class SwitcherController: HotkeyManagerDelegate {
         self.settings = settings
         self.overlay = overlay
         self.cancelHotkeySession = cancelHotkeySession
+        self.setContextMenuTracking = setContextMenuTracking
         self.recordSearch = recordSearch
         overlay.onClickOutside = { [weak self] in
             self?.handleOutsideClick()
@@ -157,7 +161,10 @@ final class SwitcherController: HotkeyManagerDelegate {
     }
 
     nonisolated func hotkeyDidCommit() {
-        MainActor.assumeIsolated { self.finishSession(focus: true) }
+        MainActor.assumeIsolated {
+            guard !self.isTrackingGroupMenu else { return }
+            self.finishSession(focus: true)
+        }
     }
 
     // MARK: - Orchestration (runs on MainActor)
@@ -212,6 +219,7 @@ final class SwitcherController: HotkeyManagerDelegate {
     }
 
     private func refreshAfterClose() {
+        guard !isTrackingGroupMenu else { return }
         let previousIDs = baseFiltered.map(\.id)
         let updated = filteredSnapshot(order: MRUTracker(order: previousIDs))
         guard updated != baseFiltered else { return }
@@ -257,13 +265,12 @@ final class SwitcherController: HotkeyManagerDelegate {
         view.onClick = { [weak self] index in
             guard let self else { return }
             self.selection.select(index)
+            self.cancelHotkeySession()
             self.finishSession(focus: true)
         }
         view.onClose = { [weak self, weak view] target in
             guard let self, self.shown, self.switcherView === view else { return }
-            self.closeLayoutAnchor = NSPoint(x: self.overlay.frame.minX, y: self.overlay.frame.maxY)
-            self.windowStore.onWindowListChange = { [weak self] in self?.refreshAfterClose() }
-            Task { [windowStore = self.windowStore] in await windowStore.requestClose([target]) }
+            self.requestClose([target])
         }
         view.onGroupMenu = { [weak self, weak view] application, name, point in
             guard let self, self.shown, self.switcherView === view else { return }
@@ -297,20 +304,30 @@ final class SwitcherController: HotkeyManagerDelegate {
         let targets = windowStore.closeTargets(for: application)
         guard !targets.isEmpty else { return }
 
-        // Transfer interaction to the native menu. Releasing the switcher's modifier must
-        // neither focus the underlying card nor dismiss the menu while choosing an action.
-        cancelHotkeySession()
-        if shown { handleCancel() }
         let menu = NSMenu()
         let title = String(format: String(localized: "Close all windows of %@ (%ld)"), name, targets.count)
         let item = menu.addItem(withTitle: title, action: #selector(closeGroupFromMenu(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = targets
-        menu.popUp(positioning: nil, at: point, in: nil)
+        isTrackingGroupMenu = true
+        setContextMenuTracking(true)
+        defer {
+            isTrackingGroupMenu = false
+            setContextMenuTracking(false)
+            if windowStore.onWindowListChange != nil { refreshAfterClose() }
+        }
+        overlay.popUpContextMenu(menu, at: point)
     }
 
     @objc private func closeGroupFromMenu(_ item: NSMenuItem) {
         guard let targets = item.representedObject as? Set<WindowCloseTarget> else { return }
+        requestClose(targets)
+    }
+
+    private func requestClose(_ targets: Set<WindowCloseTarget>) {
+        guard shown else { return }
+        closeLayoutAnchor = NSPoint(x: overlay.frame.minX, y: overlay.frame.maxY)
+        windowStore.onWindowListChange = { [weak self] in self?.refreshAfterClose() }
         Task { [windowStore] in await windowStore.requestClose(targets) }
     }
 
@@ -441,7 +458,9 @@ final class SwitcherController: HotkeyManagerDelegate {
     /// 鼠标点到浮层外：与 Esc 一样立即收起且不聚焦；另外主动结束 tap 线程 session，避免继续
     /// 吞键或在 Cmd 松开时补发一次 commit。
     private func handleOutsideClick() {
+        guard !isTrackingGroupMenu else { return }
         cancelHotkeySession()
+        handleCancel()
     }
 
     /// commit（松开触发 chord 的修饰键，或鼠标点击卡片）的共同收尾：取消未到点的显示延迟、
