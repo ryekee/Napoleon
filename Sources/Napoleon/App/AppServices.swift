@@ -90,6 +90,7 @@ final class AppServices {
     func start() {
         guard !isStarted else { return }
         isStarted = true
+        updateChecker.start()
 
         // R1：首次触达 `KeyTranslator.shared` 必须在主线程，让它的 init（TIS 首次刷新 + 订阅输入法
         // 切换通知）跑在主线程上——之后 tap 线程调用 `character(...)` 就只读缓存快照、不再触发任何

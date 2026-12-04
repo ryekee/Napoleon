@@ -10,8 +10,10 @@ SCHEME="Napoleon"
 SIGN_IDENTITY="Developer ID Application: Shenzhen Hiko Technology Co., Ltd. (JQTFJ8P2T7)"
 TEAM_ID="JQTFJ8P2T7"
 NOTARY_PROFILE="Hiko-notray"
+SPARKLE_ACCOUNT="com.napoleon.Napoleon"
 DIST="$ROOT/build/dist"
 DERIVED_DATA="$ROOT/build/release-dd"
+SPARKLE_TOOLS="$DERIVED_DATA/SourcePackages/artifacts/sparkle/Sparkle/bin"
 
 usage() {
   cat <<'EOF'
@@ -64,6 +66,34 @@ require_notary_profile() {
     || { echo "✗ 公证凭据不可用：$NOTARY_PROFILE" >&2; exit 1; }
 }
 
+require_sparkle_tools() {
+  if [ ! -x "$SPARKLE_TOOLS/generate_appcast" ] || [ ! -x "$SPARKLE_TOOLS/sign_update" ] || [ ! -x "$SPARKLE_TOOLS/generate_keys" ]; then
+    echo "✗ SwiftPM 的 Sparkle 构建工具未就绪：$SPARKLE_TOOLS" >&2
+    exit 1
+  fi
+
+  local project_key keychain_key
+  project_key="$(sed -nE 's/^[[:space:]]*SUPublicEDKey:[[:space:]]*"([^"]+)".*/\1/p' project.yml)"
+  if ! keychain_key="$("$SPARKLE_TOOLS/generate_keys" --account "$SPARKLE_ACCOUNT" -p)" ||
+    [ -z "$project_key" ] || [ "$keychain_key" != "$project_key" ]; then
+    echo "✗ 钥匙串缺少与 project.yml 公钥匹配的 Sparkle 签名密钥：$SPARKLE_ACCOUNT" >&2
+    exit 1
+  fi
+}
+
+generate_sparkle_appcast() (
+  local appcast_dir
+  appcast_dir="$(mktemp -d "$DIST/.appcast.XXXXXX")"
+  trap 'rm -rf "$appcast_dir"' EXIT
+  # Generate from the final stapled bytes and include only this release.
+  ln "$DMG" "$appcast_dir/"
+  "$SPARKLE_TOOLS/generate_appcast" --account "$SPARKLE_ACCOUNT" --maximum-deltas 0 \
+    --download-url-prefix "https://github.com/ryekee/Napoleon/releases/download/v$VERSION/" \
+    -o "$appcast_dir/appcast.xml" "$appcast_dir"
+  "$SPARKLE_TOOLS/sign_update" --account "$SPARKLE_ACCOUNT" --verify "$appcast_dir/appcast.xml"
+  mv -f "$appcast_dir/appcast.xml" "$DIST/appcast.xml"
+)
+
 sign_nested_code() {
   local app="$1"
   local item
@@ -73,13 +103,19 @@ sign_nested_code() {
     [ -d "$app/Contents/$code_dir" ] || continue
     while IFS= read -r -d '' item; do
       if file -b "$item" | grep -q 'Mach-O'; then
+        # Sign the Downloader as a bundle below, preserving its upstream entitlements.
+        [[ "$item" == */Sparkle.framework/*/Downloader.xpc/Contents/MacOS/* ]] && continue
         codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "$item"
       fi
     done < <(find "$app/Contents/$code_dir" -type f -print0)
   done
 
   while IFS= read -r -d '' item; do
-    codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "$item"
+    if [[ "$item" == */Sparkle.framework/*/Downloader.xpc ]]; then
+      codesign --force --timestamp --options runtime --preserve-metadata=entitlements --sign "$SIGN_IDENTITY" "$item"
+    else
+      codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "$item"
+    fi
   done < <(find "$app/Contents" -depth -type d \
     \( -name '*.framework' -o -name '*.xpc' -o -name '*.appex' -o -name '*.plugin' -o -name '*.app' \) \
     -print0)
@@ -156,6 +192,8 @@ finish_submission() {
       spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG"
       validate_gatekeeper_app
       shasum -a 256 "$DMG"
+      generate_sparkle_appcast
+      echo "✓ Sparkle 更新源：$DIST/appcast.xml（与 DMG 一起上传）"
       # VERSION 已通过字符白名单校验；稳定版清单与 DMG 一起上传。
       printf '{"schemaVersion":1,"version":"%s","notes":""}\n' "$VERSION" > "$DIST/update.json"
       plutil -convert xml1 -o /dev/null "$DIST/update.json"
@@ -180,16 +218,19 @@ finish_submission() {
 require_signing_identity
 require_notary_profile
 
+command -v xcodegen >/dev/null || { echo "✗ 缺少 xcodegen" >&2; exit 1; }
+xcodegen generate
+xcodebuild -resolvePackageDependencies -project "$PROJECT" -scheme "$SCHEME" \
+  -derivedDataPath "$DERIVED_DATA"
+require_sparkle_tools
+
 if [ -n "$RESUME_ID" ]; then
   [ -f "$DMG" ] || { echo "✗ 找不到原始 DMG：$DMG" >&2; exit 1; }
   finish_submission "$RESUME_ID"
   exit 0
 fi
 
-command -v xcodegen >/dev/null || { echo "✗ 缺少 xcodegen" >&2; exit 1; }
-
-echo "▸ 生成工程并构建 Release（arm64 + x86_64）"
-xcodegen generate
+echo "▸ 构建 Release（arm64 + x86_64）"
 xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
   -derivedDataPath "$DERIVED_DATA" -destination 'generic/platform=macOS' \
   ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO build
@@ -213,6 +254,9 @@ verify_app_signatures "$STAGED_APP"
 GOT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$STAGED_APP/Contents/Info.plist")"
 [ "$GOT_VERSION" = "$VERSION" ] \
   || { echo "✗ 包内版本 $GOT_VERSION 与 project.yml 的 $VERSION 不一致" >&2; exit 1; }
+BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$STAGED_APP/Contents/Info.plist")"
+[[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] \
+  || { echo "✗ Sparkle 需要有效的递增构建号：$BUILD_NUMBER" >&2; exit 1; }
 
 ln -s /Applications "$WORK/Applications"
 rm -f "$DMG"

@@ -35,19 +35,18 @@ spctl --assess --type open --context context:primary-signature --verbose=4 build
 shasum -a 256 build/dist/Napoleon-<version>.dmg
 ```
 
-## 更新清单
+## 应用内更新
 
-公证与 Gatekeeper 验证成功后，脚本生成 `build/dist/update.json`（包括 resume 成功路径）。
-将它与对应版本 DMG 一起上传到同一个 GitHub Release；建议先在 draft 中上传齐全，再发布为最新正式版。
-清单格式为 `{"schemaVersion":1,"version":"0.3.2","notes":""}`，可在上传前填写纯文本 notes。
-version 必须与该 Release 的 `v<version>` tag 和 DMG 版本一致；更新检查仅接受数字正式版本，不接受 beta。
+公证与 Gatekeeper 验证通过后，脚本用 SwiftPM 自带的 Sparkle 工具为最终 DMG 生成并验证签名后的 `build/dist/appcast.xml`，同时生成供旧版检查更新的 `build/dist/update.json`。使用 `--resume` 完成公证时也会生成这两个文件。
 
-客户端读取 `https://github.com/ryekee/Napoleon/releases/latest/download/update.json`，不调用 REST API。
-清单返回 404 时，兼容历史 Release：以 HEAD 请求读取 `releases/latest` 最终跳转的正式版 tag。
-其他 HTTP 错误或清单损坏均明确报错，不误报“已是最新”。兼容路径不提供内嵌更新说明，用户仍可打开 Release 页面。
+将同一构建的 DMG、`appcast.xml` 和 `update.json` 上传到同一个 GitHub Release 草稿，确认标签为 `v<version>`，再发布为最新正式版。Sparkle 从 GitHub 的 `releases/latest/download/appcast.xml` 读取更新，通过递增的 `CFBundleVersion` 比较版本。发布后检查该地址是否返回新清单。对 DMG 或 appcast 作任何改动后都需要重新签名。
+
+Sparkle 私钥存在发布 Mac 的登录钥匙串，账户名为 `com.napoleon.Napoleon`。`project.yml` 仅包含公钥。钥匙串首次提示时，允许 Sparkle 的 `generate_appcast` 和 `sign_update` 使用该条目。换机发布时迁移现有私钥，再运行打包脚本。
+
+此前只支持打开 GitHub 的版本需要手动安装一次包含 Sparkle 的版本。之后可在「设置 → 关于」点击「检查更新」，直接在应用内安装并重新打开。
 
 ## 官网
 
-先在草稿中上传 DMG 和更新清单。确认 Release Note（`## 中文` 和 `## English`）后，按现有方式用 GitHub 网页或本地 `gh` 发布正式版。[Deploy website](https://github.com/ryekee/Napoleon/actions/workflows/website.yml) 会读取正式 Release，更新五种语言的更新日志、首页版本和下载地址，检查通过后部署到 Cloudflare。草稿、预发布和单独推送 tag 不触发部署。
+上传上述三个文件并补齐 五种语言的 Release Notes（`## 中文`、`## English`、`## 繁體中文`、`## Français`、`## 日本語`）后，按现有方式用 GitHub 网页或本地 `gh` 发布正式版。[Deploy website](https://github.com/ryekee/Napoleon/actions/workflows/website.yml) 会读取正式 Release，更新五种语言的更新日志、首页版本和下载地址，检查通过后部署到 Cloudflare。草稿、预发布和单独推送 tag 不触发部署。
 
 修订已发布的说明后，可以在 Actions 手动重跑并勾选部署，无需重新发布 App。首次凭据配置和翻译规则见[官网维护说明](site/README.md#deploy)。

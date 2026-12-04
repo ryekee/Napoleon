@@ -23,6 +23,9 @@ without showing the overlay.
 Requires **macOS 14 Sonoma or later**. The release DMG supports Apple Silicon
 and Intel, uses Developer ID signing, and is notarized by Apple.
 
+For in-app updates, use **Settings → About → Check for Updates**. Napoleon downloads
+the update and offers to install and relaunch when it is ready.
+
 ## Switch, group, and search
 
 | Action | Default control |

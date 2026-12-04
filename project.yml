@@ -21,6 +21,10 @@ settings:
       ENABLE_HARDENED_RUNTIME: YES
       CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
       OTHER_CODE_SIGN_FLAGS: "--timestamp"
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
 targets:
   Napoleon:
     type: application
@@ -29,7 +33,9 @@ targets:
       - Sources/Napoleon
       - Resources/Assets.xcassets       # App 图标（AppIcon.appiconset）
       - Resources/Localizable.xcstrings # i18n：en / zh-Hans / zh-Hant / ja
-    dependencies: [{ target: NapoleonCore }]
+    dependencies:
+      - target: NapoleonCore
+      - package: Sparkle
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -38,9 +44,14 @@ targets:
       properties:
         LSUIElement: true
         CFBundleDevelopmentRegion: en
-        # 版本号显式写在这里（不再吃 XcodeGen 的 1.0/1 默认值）——About 页展示它，
-        # 检查更新拿它跟 GitHub Release 的 tag 比对。发版时改这两行。
-        CFBundleShortVersionString: "0.4.3"   # 面向用户的版本号，对应 Release tag v0.4.3
+        SUFeedURL: https://github.com/ryekee/Napoleon/releases/latest/download/appcast.xml
+        SUPublicEDKey: "DUYYQplY2rgktHYQBhL0+tx9HS7tKvKD/mSaOvn6pYw="
+        SUEnableAutomaticChecks: false
+        SUAllowsAutomaticUpdates: false
+        SUVerifyUpdateBeforeExtraction: true
+        SURequireSignedFeed: true
+        # About 显示此版本。Sparkle 用下方的递增构建号比较是否有更新。
+        CFBundleShortVersionString: "0.4.4"   # 面向用户的版本号，对应 Release tag v0.4.4
         # CFBundleVersion（构建号）由下面的 preBuildScripts 在每次构建时写成 git 提交数。这里的
         # 值只是占位；拿不到 git（比如下载 zip 源码构建）时它会原样留在产物里。
         CFBundleVersion: "0"
@@ -62,7 +73,7 @@ targets:
 
           # 拿不到 git 就**不写**，保留占位值。原先是 `|| echo 0`，那会让构建号从 5 静默倒退到
           # 0——构建号倒退对 LaunchServices 的「同一 bundle 哪份更新」判定有影响，将来接上
-          # Sparkle 之后更是直接变成一个谁都升不上去的死版本。宁可不盖章也不要盖一个错的。
+          # Sparkle 根据构建号判断能否升级，不能静默使用错误的构建号。
           if ! BUILD=$(git -C "$SRCROOT" rev-list --count HEAD 2>/dev/null); then
             echo "warning: 不在 git 仓库里（或没有 git），CFBundleVersion 保持占位值不变"
             exit 0

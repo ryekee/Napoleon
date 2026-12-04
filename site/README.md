@@ -35,10 +35,10 @@ buttons. GitHub’s **Latest** release supplies the homepage DMG. The changelog 
 stable DMG releases starting at v0.3.1; it links to GitHub for older ZIP releases.
 Upload `Napoleon-X.Y.Z.dmg` to the release draft before publishing `vX.Y.Z`.
 
-Use `## 中文` and `## English` in the approved release notes. New entries use the
-matching section, or show the English original with a language label until a
-translation is available. Optional headings: `## 繁體中文`, `## Français`, and
-`## 日本語`. Text without a language heading is treated as English. The builder
+Use `## 中文`, `## English`, `## 繁體中文`, `## Français`, and `## 日本語`
+in new release notes. The changelog uses the matching section. For older
+releases without a translation, it shows the English original with a language
+label. Text without a language heading is treated as English. The builder
 also supports optional per-version editorial summaries in `site_copy.py`.
 
 After adding Latin characters outside the font subset, run

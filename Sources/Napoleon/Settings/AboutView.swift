@@ -142,10 +142,7 @@ final class AboutDiagnosticsPresentation: ObservableObject {
     }
 }
 
-/// 设置窗口的「关于」页：应用名 / 图标 / 版本 + 检查更新。
-///
-/// 更新只做「检查」——发现新版打开 GitHub Release 页面让用户自行下载，不自动下载安装
-/// （见 `UpdateChecker` 的类型注释）。
+/// 设置窗口的「关于」页包含版本、应用内更新和诊断入口。
 struct AboutView: View {
     @ObservedObject var updateChecker: UpdateChecker
     @ObservedObject var diagnostics: DiagnosticsService
@@ -205,75 +202,16 @@ struct AboutView: View {
     // MARK: - 更新
 
     private var updateSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                statusLabel
-                Spacer()
-                SettingsActionButton {
-                    Task { await updateChecker.check() }
-                } label: {
-                    if case .checking = updateChecker.state {
-                        Text("Checking…")
-                    } else {
-                        Text("Check for Updates")
-                    }
-                }
-                .accessibilityIdentifier("about.checkForUpdates")
-                .disabled(updateChecker.state == .checking)
+        HStack(alignment: .firstTextBaseline) {
+            Label("Software Update", systemImage: "arrow.triangle.2.circlepath")
+            Spacer()
+            SettingsActionButton(action: updateChecker.check) {
+                Text("Check for Updates")
             }
-
-            if case .available(let version, let notes, let url) = updateChecker.state {
-                releaseNotes(version: version, notes: notes, url: url)
-            }
+            .accessibilityIdentifier("about.checkForUpdates")
+            .disabled(!updateChecker.canCheckForUpdates)
         }
         .padding(20)
-    }
-
-    @ViewBuilder
-    private var statusLabel: some View {
-        switch updateChecker.state {
-        case .idle:
-            Label("Not checked yet", systemImage: "arrow.triangle.2.circlepath")
-                .foregroundStyle(.secondary)
-        case .checking:
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("Checking…").foregroundStyle(.secondary)
-            }
-        case .upToDate:
-            Label("You are up to date", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.green)
-        case .available(let version, _, _):
-            Label("Version \(version) available", systemImage: "sparkles")
-                .foregroundStyle(.blue)
-        case .failed(let reason):
-            Label(reason, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .font(.callout)
-        case .notConfigured:
-            Label("Update source not configured", systemImage: "wrench.and.screwdriver")
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func releaseNotes(version: String, notes: String, url: URL) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !notes.isEmpty {
-                ScrollView {
-                    Text(notes)
-                        .font(.callout)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                }
-                .frame(maxHeight: 140)
-            }
-            SettingsActionButton {
-                NSWorkspace.shared.open(url)
-            } label: {
-                Text("Download \(version)")
-            }
-            .buttonStyle(.borderedProminent)
-        }
     }
 
     // MARK: - 诊断
