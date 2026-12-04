@@ -12,8 +12,8 @@ import Testing
         )
         let store = WindowStore(initialState: initial)
 
-        _ = store.snapshot()
-        _ = store.snapshot()
+        #expect(store.snapshot().windows.map(\.id) == [2, 1])
+        #expect(store.snapshot(order: MRUTracker(order: [1])).windows.map(\.id) == [1, 2])
 
         #expect(store.diagnosticState() == initial)
     }

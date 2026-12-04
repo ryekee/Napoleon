@@ -93,9 +93,7 @@ final class SwitcherController: HotkeyManagerDelegate {
     /// 内部 `selection`，不触碰 UI（还没到显示延迟阈值）；`hotkeyDidReceiveChar` 是唯一在
     /// `false` 时会主动翻成 `true` 的入口（用户开始打字说明想要看到面板）。
     private var shown = false
-    /// 每次 trigger/reset 自增——`fetchThumbnails` 里异步抓图完成后拿它跟当前值比对，
-    /// 过期（跨会话）的抓图结果不会触发 `rerender()`，不会在 commit/cancel 之后把已经
-    /// dismiss 的面板意外重新 present 出来。
+    /// 只允许当前会话的异步抓图更新可见卡片。
     private var sessionToken = 0
 
     init(
@@ -173,6 +171,7 @@ final class SwitcherController: HotkeyManagerDelegate {
 
         windowStore.onWindowListChange = nil
         closeLayoutAnchor = nil
+        sessionToken += 1
         let filtered = filteredSnapshot()
         baseFiltered = filtered
         ordered = filtered
@@ -181,7 +180,8 @@ final class SwitcherController: HotkeyManagerDelegate {
         shown = false
         switcherView = nil
         groupPrimaryWindowIDs = [:]
-        selection = SelectionModel(count: items.count, initial: items.count > 1 ? 1 : 0)
+        let count = items.count
+        selection = SelectionModel(count: count, initial: count > 1 ? 1 : 0)
 
         let elapsedMs = (ProcessInfo.processInfo.systemUptime - startedAt) * 1_000
         Self.logger.info("trigger: \(filtered.count, privacy: .public) windows, mode=\(String(describing: trigger), privacy: .public), prepare_ms=\(elapsedMs, format: .fixed(precision: 3), privacy: .public)")
@@ -194,10 +194,10 @@ final class SwitcherController: HotkeyManagerDelegate {
     }
 
     private func filteredSnapshot(order: MRUTracker? = nil) -> [WindowInfo] {
-        let snapshot = windowStore.snapshot()
+        let snapshot = windowStore.snapshot(order: order)
         handles = snapshot.handles
         return WindowFilter.apply(
-            (order ?? snapshot.state.mru).ordered(snapshot.state.windows),
+            snapshot.windows,
             mode: mode,
             scope: settings.scope,
             currentSpaceIsFullscreen: snapshot.currentSpaceIsFullscreen
@@ -245,7 +245,7 @@ final class SwitcherController: HotkeyManagerDelegate {
         view.onHover = { [weak self] index in
             guard let self else { return }
             self.selection.select(index)
-            self.rerender()
+            self.switcherView?.updateSelection(self.selection.index)
         }
         view.onClick = { [weak self] index in
             guard let self else { return }
@@ -281,10 +281,7 @@ final class SwitcherController: HotkeyManagerDelegate {
         fetchThumbnails(for: ordered, token: sessionToken, captureSize: thumbnailCaptureSize(for: style))
     }
 
-    /// 用当前 `items`/`selection` 重新渲染并重新居中面板——内容/尺寸变了（搜索/方向键/
-    /// hover/缩略图到达）都要走这条路径。面板还没显示过（`switcherView == nil`）时是 no-op，
-    /// 这也是 `fetchThumbnails` 里过期抓图结果不会意外把已 dismiss 的面板重新弹出来的关键
-    /// 一环（`resetSessionState()`/`handleTrigger` 都会把 `switcherView` 置 `nil`）。
+    /// 窗口列表、分组或目标屏幕改变时，重新布局并定位面板。
     private func rerender() {
         guard let view = switcherView else { return }
         let (cols, size) = view.render(
@@ -301,14 +298,24 @@ final class SwitcherController: HotkeyManagerDelegate {
         view.updateCloseButtonUnderPointer()
     }
 
+    private func updateKeyboardSelection() {
+        guard let view = switcherView else { return }
+        // Moving to another display can change both grid width and backing scale.
+        if let screen = overlay.screen, !screen.frame.contains(NSEvent.mouseLocation) {
+            rerender()
+        } else {
+            view.updateSelection(selection.index)
+        }
+    }
+
     private func handleStepForward() {
         selection.next()
-        if shown { rerender() }
+        updateKeyboardSelection()
     }
 
     private func handleStepBackward() {
         selection.previous()
-        if shown { rerender() }
+        updateKeyboardSelection()
     }
 
     private func handleStepWithinGroup(backward: Bool) {
@@ -326,7 +333,7 @@ final class SwitcherController: HotkeyManagerDelegate {
 
     private func handleMove(dx: Int, dy: Int) {
         selection.moveInGrid(dx: dx, dy: dy, columns: columns)
-        if shown { rerender() }
+        updateKeyboardSelection()
     }
 
     /// 搜索：字符追加进 `query`，对不变的 `baseFiltered` 重新 `WindowFilter.search`，替换
@@ -422,11 +429,12 @@ final class SwitcherController: HotkeyManagerDelegate {
     /// （`count == items.count`，`setCount`/`select`/`moveInGrid` 全部会 clamp），这里的
     /// guard 是最后一道防线，不依赖那个不变式。
     private func commitFocus() {
-        guard selection.index >= 0, selection.index < items.count else {
-            Self.logger.info("commitFocus: no valid selection (count=\(self.items.count, privacy: .public))")
+        let currentItems = items
+        guard currentItems.indices.contains(selection.index) else {
+            Self.logger.info("commitFocus: no valid selection (count=\(currentItems.count, privacy: .public))")
             return
         }
-        let target = items[selection.index].primary
+        let target = currentItems[selection.index].primary
 
         if let element = handles[target.id] {
             let ok = WindowFocuser.focus(windowID: target.id, element: element, pid: target.pid)
@@ -459,20 +467,15 @@ final class SwitcherController: HotkeyManagerDelegate {
         shown = false
     }
 
-    /// 对 `windows` 里每一个窗口各自独立异步抓一张缩略图——命中就立刻 `rerender()` 让它
-    /// 单独淡入（不等全部抓完再一起刷新，观感上更快）。`token` 是抓图发起那一刻的
-    /// `sessionToken` 快照：抓图耗时期间如果会话已经结束/换了下一次触发，`token` 就跟
-    /// 那之后新的 `sessionToken` 对不上，直接跳过——不会用一次过期抓图结果触发
-    /// `rerender()`（`switcherView` 那时也多半已经是 `nil`，`rerender()` 自己也会短路，
-    /// 这里提前 guard 只是避免做无意义的 `render(...)` 调用）。
+    /// Deliver each capture directly to its visible card in the originating session.
     private func fetchThumbnails(for windows: [WindowInfo], token: Int, captureSize: CGSize) {
         for window in windows {
             let id = window.id
             Task { [weak self] in
-                guard let self else { return }
-                guard await self.thumbnails.capture(id, targetSize: captureSize) != nil else { return }
+                guard let self, self.sessionToken == token, self.shown else { return }
+                guard let image = await self.thumbnails.capture(id, targetSize: captureSize) else { return }
                 guard self.sessionToken == token, self.shown else { return }
-                self.rerender()
+                self.switcherView?.updateThumbnail(image, for: id)
             }
         }
     }

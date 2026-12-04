@@ -2,6 +2,15 @@ import Testing
 @testable import NapoleonCore
 
 @Suite struct CanonicalWindowRegistryTests {
+    @Test func focusOrderSkipsStaleAndDuplicateIDsAndRestoresQuarantinedRank() {
+        var registry = registry(windows: [w(1, pid: 10), w(2, pid: 20), w(3)], mru: [2, 2, 99, 1])
+        #expect(registry.windowsInFocusOrder.map(\.id) == [2, 1, 3])
+        registry.applySemanticAudit(pid: 20, windows: [], isComplete: true, existingWindows: [:])
+        #expect(registry.windowsInFocusOrder.map(\.id) == [1, 3])
+        registry.recordFocus(2)
+        #expect(registry.windowsInFocusOrder.map(\.id) == [2, 1, 3])
+    }
+
     @Test func incompleteAuditPreservesExistingTargetsAndMRU() {
         var registry = registry(windows: [w(1, pid: 10), w(2, pid: 20)], mru: [2, 1])
 

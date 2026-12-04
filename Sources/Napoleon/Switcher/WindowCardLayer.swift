@@ -250,19 +250,8 @@ final class WindowCardLayer: CALayer {
         }
         iconLayer.contents = icon
 
-        for (index, stackedLayer) in stackedThumbnailLayers.enumerated() {
-            guard index < stackedThumbnails.count, let stackedThumbnail = stackedThumbnails[index] else {
-                stackedLayer.isHidden = true
-                stackedLayer.contents = nil
-                continue
-            }
-            let offset = CGFloat(stackedThumbnailLayers.count - index) * 3
-            stackedLayer.frame = fittedThumbnailFrame(for: stackedThumbnail).offsetBy(
-                dx: offset,
-                dy: offset * 0.7
-            )
-            stackedLayer.isHidden = false
-            stackedLayer.contents = stackedThumbnail
+        for index in stackedThumbnailLayers.indices {
+            updateStackedThumbnail(index < stackedThumbnails.count ? stackedThumbnails[index] : nil, at: index)
         }
 
         if let thumbnail {
@@ -386,7 +375,20 @@ final class WindowCardLayer: CALayer {
         CATransaction.commit()
     }
 
-    private func applyThumbnail(_ image: CGImage) {
+    func updateStackedThumbnail(_ image: CGImage?, at index: Int) {
+        let layer = stackedThumbnailLayers[index]
+        guard let image else {
+            layer.isHidden = true
+            layer.contents = nil
+            return
+        }
+        let offset = CGFloat(stackedThumbnailLayers.count - index) * 3
+        layer.frame = fittedThumbnailFrame(for: image).offsetBy(dx: offset, dy: offset * 0.7)
+        layer.isHidden = false
+        layer.contents = image
+    }
+
+    func applyThumbnail(_ image: CGImage) {
         guard currentThumbnail !== image else { return }
         let isFirstAppearance = currentThumbnail == nil
         currentThumbnail = image

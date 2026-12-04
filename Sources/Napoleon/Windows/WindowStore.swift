@@ -156,14 +156,14 @@ final class WindowStore {
     }
 
     /// 热键路径只读取内存快照；不枚举、不对账、不修剪，也不改变 MRU。
-    func snapshot() -> (state: WindowState, handles: [WindowID: AXUIElement], currentSpaceIsFullscreen: Bool) {
-        var state = registry.state
+    func snapshot(order: MRUTracker? = nil) -> (windows: [WindowInfo], handles: [WindowID: AXUIElement], currentSpaceIsFullscreen: Bool) {
+        var windows = order.map { $0.ordered(registry.state.windows) } ?? registry.windowsInFocusOrder
         if currentSpaceIsFullscreen,
            !includesOtherSpaces(),
            let allowed = fullscreenEscapeWindowIDs {
-            state.windows.removeAll { !allowed.contains($0.id) }
+            windows.removeAll { !allowed.contains($0.id) }
         }
-        return (state, handles, currentSpaceIsFullscreen)
+        return (windows, handles, currentSpaceIsFullscreen)
     }
 
     func diagnosticState() -> WindowState { registry.state }

@@ -384,6 +384,8 @@ final class SwitcherView: NSView {
         let name: String
     }
     private var cardRegions: [CardHitRegion] = []
+    // Only the two visible back previews need routing; front previews are keyed by cardLayers.
+    private var stackedPreviewTargets: [WindowID: (card: WindowCardLayer, index: Int)] = [:]
     private var closeButton: SwitcherButton?
     private var closeTarget: WindowCloseTarget?
     private var trackingArea: NSTrackingArea?
@@ -590,6 +592,7 @@ final class SwitcherView: NSView {
         )
 
         cardRegions.removeAll(keepingCapacity: true)
+        stackedPreviewTargets.removeAll(keepingCapacity: true)
         var usedIDs = Set<WindowID>()
         let columns = max(layout.columns, 1) // guard divide-by-zero; unreachable when items is non-empty (see computeLayout)
 
@@ -613,12 +616,18 @@ final class SwitcherView: NSView {
             }()
             card.bounds = CGRect(origin: .zero, size: cardFrame.size)
             card.position = CGPoint(x: cardFrame.midX, y: cardFrame.midY)
+            let secondaryIndices = item.windows.indices.lazy.filter { $0 != item.primaryIndex }.prefix(2)
+            let stackedThumbnails = secondaryIndices.enumerated().map { slot, windowIndex in
+                let id = item.windows[windowIndex].id
+                stackedPreviewTargets[id] = (card, slot)
+                return thumbnailProvider(id)
+            }
             card.update(
                 appName: window.appName,
                 title: window.title,
                 icon: iconProvider(window),
                 thumbnail: thumbnailProvider(window.id),
-                stackedThumbnails: item.secondaryWindows.prefix(2).map { thumbnailProvider($0.id) },
+                stackedThumbnails: stackedThumbnails,
                 groupCount: item.windows.count,
                 contentsScale: screen.backingScaleFactor
             )
@@ -629,7 +638,11 @@ final class SwitcherView: NSView {
             ))
         }
 
-        updateSelectionSurface(selected: selected)
+        selectionOutlineLayer.contentsScale = screen.backingScaleFactor
+        let accent = NSColor.controlAccentColor.withAlphaComponent(0.90).cgColor
+        selectionOutlineLayer.borderColor = accent
+        selectionOutlineLayer.shadowColor = accent
+        updateSelection(selected)
 
         // Drop cards for windows that fell out of the list (closed, or simply not part of this
         // render) — collect ids first, since mutating `cardLayers` while iterating its own `keys`
@@ -763,7 +776,16 @@ final class SwitcherView: NSView {
         CATransaction.commit()
     }
 
-    private func updateSelectionSurface(selected: Int) {
+    func updateThumbnail(_ image: CGImage, for id: WindowID) {
+        if let card = cardLayers[id] {
+            card.applyThumbnail(image)
+        } else if let target = stackedPreviewTargets[id] {
+            target.card.updateStackedThumbnail(image, at: target.index)
+        }
+    }
+
+    func updateSelection(_ selected: Int) {
+        if lastHoverIndex != selected { lastHoverIndex = nil }
         guard cardRegions.indices.contains(selected) else {
             selectionSurface?.isHidden = true
             selectionOutlineLayer.isHidden = true
@@ -779,16 +801,8 @@ final class SwitcherView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         selectionOutlineLayer.frame = frame
-        selectionOutlineLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        let accent = NSColor.controlAccentColor.withAlphaComponent(0.90).cgColor
-        selectionOutlineLayer.borderColor = accent
-        selectionOutlineLayer.shadowColor = accent
         selectionOutlineLayer.isHidden = false
         CATransaction.commit()
-
-        if #available(macOS 26.0, *), let glass = selectionSurface as? NSGlassEffectView {
-            glass.tintColor = style.selectionGlassTintColor
-        }
     }
 
     // MARK: - Adaptive layout math (pure, testable)

@@ -29,32 +29,38 @@ public struct CanonicalWindowRegistry: Equatable, Sendable {
     private var mru: MRUTracker
 
     public init(initialState: WindowState = .init()) {
-        targets = Dictionary(
-            initialState.windows.map {
-                ($0.id, Target(info: $0, lifecycle: .active, confirmedAbsences: 0))
-            },
-            uniquingKeysWith: { first, _ in first }
-        )
+        targets = [:]
         insertionOrder = []
-        for window in initialState.windows where !insertionOrder.contains(window.id) {
+        for window in initialState.windows where targets[window.id] == nil {
+            targets[window.id] = Target(info: window, lifecycle: .active, confirmedAbsences: 0)
             insertionOrder.append(window.id)
         }
-        let validIDs = Set(initialState.windows.map(\.id))
-        mru = MRUTracker(order: initialState.mru.order.filter { validIDs.contains($0) })
-        for id in insertionOrder {
-            mru.register(id)
+
+        var ranked = Set<WindowID>()
+        var order: [WindowID] = []
+        for id in initialState.mru.order where targets[id] != nil && ranked.insert(id).inserted {
+            order.append(id)
         }
+        order.append(contentsOf: insertionOrder.filter { ranked.insert($0).inserted })
+        mru = MRUTracker(order: order)
     }
 
     /// 隔离目标不参与展示，但仍保留 MRU 排名，避免瞬态漏枚举破坏历史。
     public var state: WindowState {
-        WindowState(
-            windows: insertionOrder.compactMap { id in
-                guard let target = targets[id], target.lifecycle == .active else { return nil }
-                return target.info
-            },
-            mru: mru
-        )
+        WindowState(windows: activeWindows(in: insertionOrder), mru: mru)
+    }
+
+    /// Every registered window has an MRU entry, including newly observed background windows.
+    public var windowsInFocusOrder: [WindowInfo] { activeWindows(in: mru.order) }
+
+    private func activeWindows(in order: [WindowID]) -> [WindowInfo] {
+        var windows: [WindowInfo] = []
+        windows.reserveCapacity(order.count)
+        for id in order {
+            guard let target = targets[id], target.lifecycle == .active else { continue }
+            windows.append(target.info)
+        }
+        return windows
     }
 
     public var allWindows: [WindowInfo] {

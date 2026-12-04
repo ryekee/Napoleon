@@ -1,11 +1,49 @@
 import Testing
-import CoreGraphics
+import AppKit
+import NapoleonCore
 @testable import Napoleon
 
-// Only `SwitcherView.computeLayout` (pure column/row/contentSize math) is unit tested here — the
-// rest of `SwitcherView`/`WindowCardLayer` is `CALayer`/`NSView` rendering, verified at runtime
-// per the Task 18 brief.
 @Suite struct SwitcherViewLayoutTests {
+    @MainActor @Test func lateCapturesFollowTheVisibleGroupAfterFiltering() throws {
+        let view = SwitcherView(frame: .zero, style: .default)
+        let windows = (1...4).map {
+            WindowInfo(id: UInt32($0), pid: 1, appName: "Editor", appBundleID: nil, title: "Document")
+        }
+        func render(_ item: SwitcherItem) {
+            view.render(items: [item], selected: 0, query: "", groupingByApplication: true,
+                        showsGroupingToggle: true, iconProvider: { _ in nil }, thumbnailProvider: { _ in nil })
+        }
+        let context = try #require(CGContext(data: nil, width: 16, height: 8, bitsPerComponent: 8,
+                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = try #require(context.makeImage())
+        func countImages(in layer: CALayer) -> Int {
+            let own = (layer.contents as AnyObject?) === image ? 1 : 0
+            return own + (layer.sublayers ?? []).reduce(0) { $0 + countImages(in: $1) }
+        }
+        func card() throws -> WindowCardLayer {
+            let sublayers: [CALayer] = view.subviews.flatMap { $0.layer?.sublayers ?? [] }
+            let firstCard = sublayers.compactMap { $0 as? WindowCardLayer }.first
+            return try #require(firstCard)
+        }
+
+        render(SwitcherItem(windows, primaryIndex: 1))
+        let grouped = try card()
+        view.updateThumbnail(image, for: 4) // Beyond the two visible back previews.
+        #expect(countImages(in: grouped) == 0)
+        for (i, id) in [2, 1, 3].enumerated() {
+            view.updateThumbnail(image, for: UInt32(id))
+            #expect(countImages(in: grouped) == i + 1)
+        }
+
+        render(SwitcherItem([windows[3]]))
+        let filtered = try card()
+        view.updateThumbnail(image, for: 1) // Late completion from the previous grouping.
+        #expect(countImages(in: filtered) == 0)
+        view.updateThumbnail(image, for: 4)
+        #expect(countImages(in: filtered) == 1)
+    }
+
     @Test func fewWindowsFitOnOneRow() {
         // 3 windows, plenty of width for far more than 3 columns → single row of exactly 3,
         // not padded out to `maxCols`.

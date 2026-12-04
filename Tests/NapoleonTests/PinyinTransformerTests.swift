@@ -24,4 +24,22 @@ import Testing
         #expect(result.contains("fang"))
         #expect(result.hasPrefix("f"))
     }
+
+    @Test func changingTitlesRemainSearchableAcrossCacheRotations() async {
+        // AX title changes and background enumeration can convert titles concurrently.
+        await withTaskGroup(of: Bool.self) { group in
+            for worker in 0..<4 {
+                group.addTask {
+                    for row in 0..<160 {
+                        let index = row * 4 + worker
+                        let result = PinyinTransformer.pinyin(for: "窗口 \(index)")
+                        guard result == "chuang kou \(index)" else { return false }
+                    }
+                    return true
+                }
+            }
+            for await matches in group { #expect(matches) }
+        }
+        #expect(PinyinTransformer.pinyin(for: "窗口 0") == "chuang kou 0")
+    }
 }
