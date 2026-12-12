@@ -5,7 +5,6 @@ options:
   # i18n：英文是开发语言（源码里的字符串字面量就是英文，同时充当 String Catalog 的 key），
   # 其余三种语言在 Resources/Localizable.xcstrings 里翻译。
   developmentLanguage: en
-knownRegions: [en, zh-Hans, zh-Hant, ja]
 settings:
   base:
     CODE_SIGN_STYLE: Manual
