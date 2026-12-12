@@ -35,6 +35,8 @@ final class SettingsWindowController: NSObject, NSToolbarDelegate, NSWindowDeleg
     /// 这段空窗期里窗口仍在列表中且句柄仍然有效，被选中就会把 Napoleon 提到一个不存在的窗口上。
     var onVisibilityChanged: ((_ visible: Bool, _ closingWindowID: WindowID?) -> Void)?
 
+    var onPermissionsVisibilityChanged: ((Bool) -> Void)?
+
     private var window: NSWindow?
     private var hostingView: NSHostingView<AnyView>?
     private var cancellables: Set<AnyCancellable> = []
@@ -49,6 +51,7 @@ final class SettingsWindowController: NSObject, NSToolbarDelegate, NSWindowDeleg
             .sink { [weak self] tab in
                 self?.window?.toolbar?.selectedItemIdentifier = tab.toolbarItemIdentifier
                 self?.resizeWindow(for: tab, animated: true)
+                self?.updatePermissionsVisibility()
             }
             .store(in: &cancellables)
 
@@ -77,6 +80,7 @@ final class SettingsWindowController: NSObject, NSToolbarDelegate, NSWindowDeleg
         NSApp.activate(ignoringOtherApps: true)   // accessory App 自我激活是允许的
         window?.makeKeyAndOrderFront(nil)
         onVisibilityChanged?(true, nil)
+        updatePermissionsVisibility()
     }
 
     /// 设置窗口可见且 Napoleon 在前台时，显示 Dock 图标。
@@ -123,6 +127,7 @@ final class SettingsWindowController: NSObject, NSToolbarDelegate, NSWindowDeleg
         // 见 `onVisibilityChanged` 的文档。`windowNumber` 在窗口关闭前取，关闭后就取不到了。
         let closingID = window.flatMap { WindowID(exactly: $0.windowNumber) }
         onVisibilityChanged?(false, closingID)
+        onPermissionsVisibilityChanged?(false)
     }
 
     /// 设置窗口成为前台（菜单栏打开、Dock 点击、或从切换器切回来）——提升为 `.regular` 拿回
@@ -130,6 +135,15 @@ final class SettingsWindowController: NSObject, NSToolbarDelegate, NSWindowDeleg
     /// 触发，Dock 图标因此自然恢复。
     func windowDidBecomeKey(_ notification: Notification) {
         applyActivationPolicy(settingsVisible: true)
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        updatePermissionsVisibility()
+    }
+
+    private func updatePermissionsVisibility() {
+        let visible = window?.occlusionState.contains(.visible) == true
+        onPermissionsVisibilityChanged?(visible && navigation.tab == .permissions)
     }
 
     func windowDidMiniaturize(_ notification: Notification) {

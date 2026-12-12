@@ -267,9 +267,25 @@ struct SettingsView: View {
                     missingText: "Not granted — Napoleon cannot work",
                     action: { permissions.openAccessibilitySettings() }
                 )
-                Text("Used to intercept hotkeys and to enumerate and focus windows. Restart Napoleon after granting it.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if permissions.accessibilityTrusted && permissions.hotkeyState == .delayed {
+                    Text("Shortcuts are still starting. Restart Napoleon if this continues.")
+                        .foregroundStyle(.orange)
+                } else if permissions.accessibilityTrusted && permissions.hotkeyState == .unavailable {
+                    HStack {
+                        Text("Shortcuts unavailable. If retrying fails, restart Napoleon.")
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        SettingsActionButton {
+                            permissions.refresh(retryUnavailable: true)
+                        } label: {
+                            Text("Retry Shortcuts")
+                        }
+                    }
+                } else {
+                    Text("Used to handle shortcuts and to list and focus windows.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Section("Screen Recording (optional)") {
@@ -302,8 +318,8 @@ struct SettingsView: View {
 
     private func permissionRow(
         granted: Bool,
-        grantedText: String,
-        missingText: String,
+        grantedText: LocalizedStringKey,
+        missingText: LocalizedStringKey,
         action: @escaping () -> Void
     ) -> some View {
         HStack {

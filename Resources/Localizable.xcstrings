@@ -2871,35 +2871,6 @@
         }
       }
     },
-    "Used to intercept hotkeys and to enumerate and focus windows. Restart Napoleon after granting it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Used to intercept hotkeys and to enumerate and focus windows. Restart Napoleon after granting it."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用于拦截快捷键、枚举并聚焦窗口。授权后需重新启动 Napoleon。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用於攔截快捷鍵、列舉並聚焦視窗。授權後需重新啟動 Napoleon。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ショートカットの取得と、ウインドウの列挙・フォーカスに使います。許可後は Napoleon を再起動してください。"
-          }
-        }
-      }
-    },
     "Version %@ (build %@)": {
       "extractionState": "manual",
       "localizations": {
@@ -3186,6 +3157,151 @@
           "stringUnit": {
             "state": "translated",
             "value": "⚠️ 画面収録の許可が必要（サムネール）…"
+          }
+        }
+      }
+    },
+    "Used to handle shortcuts and to list and focus windows.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used to handle shortcuts and to list and focus windows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于响应快捷键、列出窗口并切换到所选窗口。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用於回應快捷鍵、列出視窗並切換至所選視窗。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ショートカットの処理、ウインドウの一覧表示と切り替えに使用します。"
+          }
+        }
+      }
+    },
+    "Retry Shortcuts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry Shortcuts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试快捷键"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重試快捷鍵"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ショートカットを再試行"
+          }
+        }
+      }
+    },
+    "Shortcuts unavailable. If retrying fails, restart Napoleon.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcuts unavailable. If retrying fails, restart Napoleon."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷键不可用。重试后仍无法使用时，请重新启动 Napoleon。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷鍵無法使用。若重試後仍無法使用，請重新啟動 Napoleon。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ショートカットが使えません。再試行しても使えない場合は Napoleon を再起動してください。"
+          }
+        }
+      }
+    },
+    "⚠️ Shortcuts unavailable. Retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ Shortcuts unavailable. Retry"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ 快捷键不可用，点此重试"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ 快捷鍵無法使用，按此重試"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ ショートカットを再試行"
+          }
+        }
+      }
+    },
+    "Shortcuts are still starting. Restart Napoleon if this continues.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcuts are still starting. Restart Napoleon if this continues."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷键仍在启动。如果一直没有响应，请重新启动 Napoleon。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷鍵仍在啟動。如果一直沒有回應，請重新啟動 Napoleon。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ショートカットを起動中です。この状態が続く場合は Napoleon を再起動してください。"
           }
         }
       }

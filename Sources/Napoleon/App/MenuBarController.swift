@@ -47,7 +47,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         // 原因挂在 `.common` 模式，这里保持一致。
         permissions.objectWillChange
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.updateIcon() }
+            .sink { [weak self] _ in
+                guard let self else { return }
+                updateIcon()
+                if permissions.isMenuVisible, let menu = statusItem.menu { rebuildMenu(menu) }
+            }
             .store(in: &cancellables)
     }
 
@@ -62,7 +66,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     ///
     /// 权限警示优先——App 此时根本不能工作，这个信息比外观重要得多。
     private func updateIcon() {
-        guard permissions.isFullyOperational else {
+        guard permissions.canSwitch else {
             let configuration = NSImage.SymbolConfiguration(pointSize: Self.symbolPointSize, weight: .regular)
             let warning = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
                 .withSymbolConfiguration(configuration)
@@ -84,12 +88,26 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// 每次展开前重建菜单——快捷键绑定、权限状态都可能已经变了，重建比维护增量更新简单可靠
     /// （菜单只有几项，重建成本可以忽略）。
     func menuNeedsUpdate(_ menu: NSMenu) {
+        permissions.refresh()
+        rebuildMenu(menu)
+    }
+
+    private func rebuildMenu(_ menu: NSMenu) {
         menu.removeAllItems()
 
         if !permissions.accessibilityTrusted {
             menu.addItem(actionItem(
                 title: String(localized: "⚠️ Accessibility permission required…"),
                 action: #selector(openAccessibilitySettings)
+            ))
+            menu.addItem(.separator())
+        } else if permissions.hotkeyState == .delayed {
+            menu.addItem(infoItem(String(localized: "Shortcuts are still starting. Restart Napoleon if this continues.")))
+            menu.addItem(.separator())
+        } else if permissions.hotkeyState == .unavailable {
+            menu.addItem(actionItem(
+                title: String(localized: "⚠️ Shortcuts unavailable. Retry"),
+                action: #selector(retryShortcuts)
             ))
             menu.addItem(.separator())
         } else if !permissions.screenRecordingGranted {
@@ -133,8 +151,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(quitItem)
     }
 
-    // 不再需要 `menuWillOpen`/`menuDidClose` 切图标——按下态由系统对模板图的高亮反色负责
-    // （见 `updateIcon`）。
+    func menuWillOpen(_ menu: NSMenu) {
+        permissions.setVisible(true, for: .menu)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        permissions.setVisible(false, for: .menu)
+    }
 
     // MARK: - 菜单项构造
 
@@ -152,6 +175,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     // MARK: - Actions
+
+    @objc private func retryShortcuts() {
+        permissions.refresh(retryUnavailable: true)
+    }
 
     @objc private func openAccessibilitySettings() {
         permissions.openAccessibilitySettings()

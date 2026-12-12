@@ -36,12 +36,10 @@ protocol HotkeyManagerDelegate: AnyObject {
 /// - tap 本身、其 CFMachPort/RunLoopSource、以及 session 状态机（`sessionActive`/`currentTrigger`/
 ///   `currentChord`）只在专用 `Thread`（"com.napoleon.hotkey-tap"）里创建和读写 —— 因为 CGEventTap
 ///   回调本就同步运行在建它的那个线程的 run loop 上，绝不能挂主线程（会拖慢/丢失全系统键盘输入）。
-/// - `allWindowsChord`/`currentAppChord`（合并存于 `chordState`）是唯一跨线程共享的可变状态（主线程
-///   `updateChords` 写，tap 线程回调读），用 `OSAllocatedUnfairLock` 保护；每次 session-外判定读取时
-///   做一次性快照，避免持锁跨越两次比较。
+/// - 生命周期和 UI 回调由主线程管理。快捷键、录制状态与菜单状态用短锁传递。
 /// - delegate 回调一律通过 `DispatchQueue.main.async` 派发。tap 线程不直接碰 delegate / UI。
-final class HotkeyManager {
-    weak var delegate: HotkeyManagerDelegate?
+final class HotkeyManager: @unchecked Sendable {
+    @MainActor weak var delegate: HotkeyManagerDelegate?
 
     private static let logger = Logger(subsystem: "com.napoleon.Napoleon", category: "HotkeyManager")
 
@@ -49,11 +47,7 @@ final class HotkeyManager {
 
     private let chordState: OSAllocatedUnfairLock<(allWindows: Chord, currentApp: Chord)>
 
-    /// Task 21：录制快捷键期间「挂起拦截」。主线程写（设置界面的录制器按下/结束录制），tap 线程
-    /// 在回调开头读。挂起期间 tap 仍然活着（不去折腾线程与 CFMachPort 的生命周期，那条路径有
-    /// 已知的启停竞态，见 `start()`/`stop()` 的注释），只是**一律放行**、不匹配 chord、不维护
-    /// session——否则用户在设置里想录 Cmd+Tab 时，按下的那一刻就被我们自己的 tap 吞掉当成一次
-    /// 切换触发，录制器永远收不到这个组合键。
+    /// 录制快捷键时原样放行按键，保留原有的 event tap。
     private let suspendedState = OSAllocatedUnfairLock(initialState: false)
 
     private enum ContextMenuInput {
@@ -76,22 +70,15 @@ final class HotkeyManager {
         }
     }
 
-    // MARK: - Tap thread lifecycle (touched from main thread in start()/stop(); the CFMachPort/RunLoop
-    // fields themselves are only written on the tap thread, and only read back on the main thread after
-    // that start() call's readiness semaphore has signaled — establishing a happens-before so stop()
-    // never races the tap thread's own setup).
+    enum State { case stopped, starting, delayed, running, unavailable }
 
-    private var tapThread: Thread?
+    @MainActor var onStateChanged: ((State) -> Void)?
+    @MainActor private var wantsTap = false
+    @MainActor private var tapThread: Thread?
+    @MainActor private var tapThreadRunLoop: CFRunLoop?
+    @MainActor private var pendingRetry: DispatchWorkItem?
+    private let runTap: @Sendable (HotkeyManager) -> Void
     private var tap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
-    private var tapThreadRunLoop: CFRunLoop?
-
-    // Per-cycle "the tap thread has fully torn down and returned" signal (Fix O1). Fresh instance
-    // every start(), same lifetime rules as readySemaphore below — stop() waits on it so its caller
-    // only sees stop() return once the old thread's teardown writes to tap/runLoopSource/
-    // tapThreadRunLoop have already happened, establishing happens-before against a subsequent
-    // start()'s setup writes to those same fields.
-    private var stoppedSemaphore: DispatchSemaphore?
 
     // MARK: - Session state — mutated ONLY inside the tap callback, i.e. only on the tap thread.
 
@@ -114,7 +101,11 @@ final class HotkeyManager {
     private static let watchdogInterval: CFTimeInterval = 0.18
     private var watchdogTimer: CFRunLoopTimer?
 
-    init(allWindowsChord: Chord, currentAppChord: Chord) {
+    init(
+        allWindowsChord: Chord, currentAppChord: Chord,
+        runTap: @escaping @Sendable (HotkeyManager) -> Void = { $0.runOnTapThread() }
+    ) {
+        self.runTap = runTap
         self.chordState = OSAllocatedUnfairLock(initialState: (allWindows: allWindowsChord, currentApp: currentAppChord))
     }
 
@@ -137,7 +128,7 @@ final class HotkeyManager {
 
     /// The controller dismisses its panel independently. Cancel only the matching tap
     /// session so a mouse action cannot leave keys captured until the modifier is released.
-    func cancelActiveSession() {
+    @MainActor func cancelActiveSession() {
         dispatchPrecondition(condition: .onQueue(.main))
         contextMenuInput.withLock { $0 = .inactive }
         guard let runLoop = tapThreadRunLoop else { return }
@@ -155,11 +146,7 @@ final class HotkeyManager {
             else {
                 return
             }
-            self.invalidateWatchdog()
-            self.sessionActive = false
-            self.currentTrigger = nil
-            self.currentChord = nil
-            self.currentSessionID = nil
+            self.resetSession()
         }
         CFRunLoopWakeUp(runLoop)
     }
@@ -168,126 +155,131 @@ final class HotkeyManager {
         suspendedState.withLock { $0 }
     }
 
-    /// 建 tap、挂专用线程 run loop、tapEnable。若辅助功能未授权，不建 tap（只记警告日志——
-    /// 权限引导 UI 在 Task 20）。阻塞调用线程至多 2s 直到 tap 线程完成设置（成功或失败都会返回），
-    /// 保证 start() 返回后 stop() 读取 tap/run loop 引用是安全的。
-    func start() {
-        dispatchPrecondition(condition: .onQueue(.main))
-        guard tapThread == nil else { return }
-        guard AXIsProcessTrusted() else {
-            Self.logger.warning("Accessibility permission not granted — HotkeyManager will not create a tap. Grant access in System Settings > Privacy & Security > Accessibility, then relaunch.")
-            return
-        }
+    // MARK: - Tap lifetime
 
-        // Fresh per-call semaphores — never reused across start/stop/start cycles, so there is no way
-        // for a stale signal from a previous cycle to let a wait return early.
-        let readySemaphore = DispatchSemaphore(value: 0)
-        let stoppedSemaphore = DispatchSemaphore(value: 0)
-        self.stoppedSemaphore = stoppedSemaphore
-        let thread = Thread { [weak self] in
-            self?.runOnTapThread(readySemaphore: readySemaphore, stoppedSemaphore: stoppedSemaphore)
-        }
-        thread.name = "com.napoleon.hotkey-tap"
-        thread.qualityOfService = .userInteractive
-        tapThread = thread
-        thread.start()
-
-        _ = readySemaphore.wait(timeout: .now() + 2.0)
-
-        // tap is written on the tap thread on both the success path (before the readiness signal is
-        // scheduled onto the running loop) and left nil on the tapCreate-failure path (signaled
-        // immediately) — the semaphore wait establishes happens-before, so this read is safe here on
-        // the calling thread. If it's still nil (creation failed, e.g. Accessibility was revoked between
-        // the AXIsProcessTrusted() check above and tapCreate, or setup timed out), clear tapThread so a
-        // later start() call can retry instead of being permanently blocked by the `tapThread == nil`
-        // guard above.
-        if tap == nil {
-            tapThread = nil
-        }
-    }
-
-    /// 关 tap、停专用线程；阻塞调用线程直到 tap 线程完全退出（teardown 写完 tap/runLoopSource/
-    /// tapThreadRunLoop 之后才返回，至多等 2s），这样紧接着的 start() 不会和上一轮线程的 teardown
-    /// 写产生 data race（Fix O1）。可在 tap 从未成功建立时安全调用（no-op）。
-    func stop() {
-        dispatchPrecondition(condition: .onQueue(.main))
-        guard let runLoop = tapThreadRunLoop else {
-            tapThread = nil
-            return
-        }
-        if let tap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-        }
-        let stoppedSemaphore = self.stoppedSemaphore
-        CFRunLoopStop(runLoop)
-        if let stoppedSemaphore {
-            let result = stoppedSemaphore.wait(timeout: .now() + 2.0)
-            if result == .timedOut {
-                Self.logger.error("HotkeyManager stop() timed out waiting for tap thread to exit — possible orphan tap")
+    /// 主线程保留唯一的工作线程，直到它完成清理。取消尚未建好的 tap 也不能提前启动下一轮。
+    @MainActor
+    func setEnabled(_ enabled: Bool) {
+        wantsTap = enabled
+        guard enabled else {
+            pendingRetry?.cancel()
+            pendingRetry = nil
+            tapThread?.cancel()
+            if let tapThreadRunLoop {
+                CFRunLoopStop(tapThreadRunLoop)
+                CFRunLoopWakeUp(tapThreadRunLoop)
+                delegate?.hotkeyDidCancel()
             }
+            onStateChanged?(.stopped)
+            return
         }
-        self.stoppedSemaphore = nil
-        tapThread = nil
+        guard tapThread == nil, pendingRetry == nil else { return }
+        startTap(retryOnce: true)
     }
 
-    // MARK: - Tap thread entry point
+    @MainActor
+    private func startTap(retryOnce: Bool) {
+        onStateChanged?(.starting)
+        let worker = Thread { [weak self] in
+            guard let self else { return }
+            if !Thread.current.isCancelled { self.runTap(self) }
+            DispatchQueue.main.async { self.tapDidExit(retryOnce: retryOnce) }
+        }
+        worker.name = "com.napoleon.hotkey-tap"
+        worker.qualityOfService = .userInteractive
+        tapThread = worker
+        worker.start()
 
-    private func runOnTapThread(readySemaphore: DispatchSemaphore, stoppedSemaphore: DispatchSemaphore) {
+        // 超时只更新界面。线程仍在创建系统资源时，不能清空引用或再建一条线程。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self, weak worker] in
+            guard let self, let worker, self.tapThread === worker, !worker.isCancelled,
+                  self.tapThreadRunLoop == nil else { return }
+            Self.logger.error("Hotkey listener startup timed out")
+            self.onStateChanged?(.delayed)
+        }
+    }
+
+    /// 从已经运转的专用 run loop 报告就绪。授权在启动途中被撤销时，直接结束本轮。
+    func tapDidStart(on runLoop: CFRunLoop) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.wantsTap, self.tapThread?.isCancelled == false else {
+                CFRunLoopStop(runLoop)
+                return
+            }
+            self.tapThreadRunLoop = runLoop
+            self.onStateChanged?(.running)
+            Self.logger.notice("Hotkey listener running")
+        }
+    }
+
+    @MainActor
+    private func tapDidExit(retryOnce: Bool) {
+        let cancelled = tapThread?.isCancelled == true
+        let wasRunning = tapThreadRunLoop != nil
+        tapThreadRunLoop = nil
+        tapThread = nil
+        guard wantsTap else { return }
+        if cancelled {
+            // 撤销后迅速重新授权，等待上一轮 teardown 完成才启动。
+            startTap(retryOnce: true)
+            return
+        }
+        if wasRunning { delegate?.hotkeyDidCancel() }
+        guard retryOnce else {
+            onStateChanged?(.unavailable)
+            return
+        }
+        onStateChanged?(.starting)
+        let retry = DispatchWorkItem { [weak self] in
+            guard let self, self.wantsTap, self.tapThread == nil else { return }
+            self.pendingRetry = nil
+            self.startTap(retryOnce: false)
+        }
+        pendingRetry = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: retry)
+    }
+
+    private func runOnTapThread() {
+        guard AXIsProcessTrusted() else { return }
         let mask: CGEventMask =
             (1 << CGEventType.keyDown.rawValue) |
             (1 << CGEventType.keyUp.rawValue) |
             (1 << CGEventType.flagsChanged.rawValue)
-
-        let refcon = Unmanaged.passUnretained(self).toOpaque()
         guard let createdTap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
             eventsOfInterest: mask,
             callback: hotkeyEventTapCallback,
-            userInfo: refcon
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
-            Self.logger.error("CGEvent.tapCreate failed — Accessibility permission missing or revoked?")
-            readySemaphore.signal()
+            Self.logger.error("CGEvent.tapCreate failed")
             return
         }
-
+        defer { CFMachPortInvalidate(createdTap) }
+        guard !Thread.current.isCancelled,
+              let source = CFMachPortCreateRunLoopSource(nil, createdTap, 0),
+              let runLoop = CFRunLoopGetCurrent() else { return }
         tap = createdTap
-        let source = CFMachPortCreateRunLoopSource(nil, createdTap, 0)
-        runLoopSource = source
-        let runLoop = CFRunLoopGetCurrent()
-        tapThreadRunLoop = runLoop
         CFRunLoopAddSource(runLoop, source, .commonModes)
-        CGEvent.tapEnable(tap: createdTap, enable: true)
-
-        Self.logger.info("HotkeyManager tap running on dedicated thread")
-
-        // Signal readiness from INSIDE the run loop instead of before CFRunLoopRun(), so start() only
-        // unblocks once the loop is truly running. Without this, start() could return in the gap between
-        // the old pre-run signal and CFRunLoopRun() actually starting; a stop() landing in that gap would
-        // call CFRunLoopStop() on a not-yet-running loop, the stop would be lost, and the subsequent
-        // CFRunLoopRun() below would then block forever.
-        CFRunLoopPerformBlock(CFRunLoopGetCurrent(), CFRunLoopMode.commonModes.rawValue) {
-            readySemaphore.signal()
+        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
+            guard let self, self.enableTap() else {
+                CFRunLoopStop(runLoop)
+                return
+            }
+            self.tapDidStart(on: runLoop)
         }
-        CFRunLoopWakeUp(CFRunLoopGetCurrent())
-
         CFRunLoopRun()
-
-        // Reached only after stop() calls CFRunLoopStop(runLoop) on this same run loop.
-        // Defensive: if stop() lands mid-session, the watchdog timer would otherwise leak (harmless
-        // since this run loop no longer spins, but tidy up anyway — we're still on the tap thread here).
-        invalidateWatchdog()
+        resetSession()
+        contextMenuInput.withLock { $0 = .inactive }
         CFRunLoopRemoveSource(runLoop, source, .commonModes)
-        CFMachPortInvalidate(createdTap)
         tap = nil
-        runLoopSource = nil
-        tapThreadRunLoop = nil
-        Self.logger.info("HotkeyManager tap thread stopped")
-        // Fix O1: signal AFTER teardown writes above, so stop()'s wait establishes happens-before
-        // against a subsequent start()'s setup writes to the same fields (tap/runLoopSource/
-        // tapThreadRunLoop) — no more race between this thread's teardown and the next start().
-        stoppedSemaphore.signal()
+    }
+
+    private func enableTap() -> Bool {
+        guard !Thread.current.isCancelled, let tap, CFMachPortIsValid(tap) else { return false }
+        CGEvent.tapEnable(tap: tap, enable: true)
+        return CGEvent.tapIsEnabled(tap: tap)
     }
 
     // MARK: - Callback logic (invoked from the C trampoline below; always runs on the tap thread)
@@ -295,19 +287,16 @@ final class HotkeyManager {
     func handleTapEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             Self.logger.warning("Tap disabled (rawValue=\(type.rawValue, privacy: .public)) — re-enabling")
-            if let tap {
-                CGEvent.tapEnable(tap: tap, enable: true)
-            }
+            if !enableTap() { CFRunLoopStop(CFRunLoopGetCurrent()) }
             return nil
         }
 
         // Task 21：录制期挂起——一律放行。若挂起时恰好有活跃 session（正常路径下不会发生：设置
         // 窗口要成为 key window，用户不可能同时按住 Cmd+Tab；这里防的是异常时序），先把它干净地
         // 结束掉，避免 session 卡在 active 状态导致挂起解除后所有按键继续被吞。
-        if isSuspended() {
+        if isSuspended() || Thread.current.isCancelled {
             if sessionActive {
-                dispatch { $0.hotkeyDidCancel() }
-                endSession()
+                cancelSession()
             }
             return Unmanaged.passUnretained(event)
         }
@@ -427,16 +416,7 @@ final class HotkeyManager {
 
         switch Int(keyCode) {
         case kVK_Escape:
-            // Cancel ends the session locally (no hotkeyDidCommit) so the next key press outside
-            // this callback passes straight through to the session-outside trigger detection above.
-            invalidateWatchdog()
-            sessionActive = false
-            currentTrigger = nil
-            currentChord = nil
-            currentSessionID = nil
-            activeSessionIDState.withLock { $0 = nil }
-            contextMenuInput.withLock { $0 = .inactive }
-            dispatch { $0.hotkeyDidCancel() }
+            cancelSession()
         case kVK_Delete:
             dispatch { $0.hotkeyDidDeleteChar() }
         case kVK_LeftArrow:
@@ -487,7 +467,7 @@ final class HotkeyManager {
 
     private func dispatch(_ call: @escaping (HotkeyManagerDelegate) -> Void) {
         DispatchQueue.main.async { [weak self] in
-            guard let delegate = self?.delegate else { return }
+            guard let self, self.tapThread?.isCancelled != true, let delegate = self.delegate else { return }
             call(delegate)
         }
     }
@@ -507,18 +487,26 @@ final class HotkeyManager {
 
         scheduleWatchdog()
 
-        DispatchQueue.main.async { [weak self] in
-            self?.delegate?.hotkeyDidTrigger(trigger)
-        }
+        dispatch { $0.hotkeyDidTrigger(trigger) }
     }
 
-    private func endSession() {
+    private func resetSession() {
         invalidateWatchdog()
         sessionActive = false
         currentTrigger = nil
         currentChord = nil
         currentSessionID = nil
         activeSessionIDState.withLock { $0 = nil }
+    }
+
+    private func cancelSession() {
+        resetSession()
+        contextMenuInput.withLock { $0 = .inactive }
+        dispatch { $0.hotkeyDidCancel() }
+    }
+
+    private func endSession() {
+        resetSession()
         let shouldCommit = contextMenuInput.withLock { state in
             guard state != .tracking else { return false }
             state = .inactive
@@ -526,8 +514,13 @@ final class HotkeyManager {
         }
         guard shouldCommit else { return }
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.contextMenuInput.withLock({ $0 == .inactive }) else { return }
-            self.delegate?.hotkeyDidCommit()
+            guard let self, self.tapThread?.isCancelled != true,
+                  self.contextMenuInput.withLock({ $0 == .inactive }) else { return }
+            if self.isSuspended() {
+                self.delegate?.hotkeyDidCancel()
+            } else {
+                self.delegate?.hotkeyDidCommit()
+            }
         }
     }
 
@@ -567,6 +560,10 @@ final class HotkeyManager {
     private func watchdogTick() {
         guard sessionActive, let chord = currentChord else {
             invalidateWatchdog()
+            return
+        }
+        if isSuspended() || Thread.current.isCancelled {
+            cancelSession()
             return
         }
         let real = UInt(CGEventSource.flagsState(.combinedSessionState).rawValue)

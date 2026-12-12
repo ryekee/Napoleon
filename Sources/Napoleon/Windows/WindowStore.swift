@@ -140,8 +140,8 @@ final class WindowStore {
 
         observer.stop()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
-        handles.removeAll()
-        reverse.removeAll()
+        // 撤权期间暂停观察，保留注册表与配对的 AX 句柄。重新授权后的首次审计
+        // 必须能核实跨桌面窗口是否仍存活，否则关闭的窗口会永久停留在“未知”状态。
         suppressedWindows.removeAll()
         suppressedReverse.removeAll()
     }

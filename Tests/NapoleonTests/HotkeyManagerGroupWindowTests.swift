@@ -46,6 +46,50 @@ import Testing
         #expect(delegate.cancels == (releasedInMenu ? 1 : 0))
     }
 
+    @MainActor @Test func suspendingForRecordingCancelsWithoutCommittingOrSwallowingInput() async throws {
+        let manager = HotkeyManager(allWindowsChord: SettingsStore.defaultAllWindowsChord,
+                                    currentAppChord: SettingsStore.defaultCurrentAppChord)
+        let delegate = RecordingHotkeyDelegate()
+        manager.delegate = delegate
+        let tab = try #require(CGEvent(keyboardEventSource: nil, virtualKey: UInt16(kVK_Tab), keyDown: true))
+        tab.flags = .maskCommand
+        #expect(manager.handleTapEvent(type: .keyDown, event: tab) == nil)
+        manager.setSuspended(true)
+        #expect(manager.handleTapEvent(type: .keyDown, event: tab) != nil)
+        #expect(manager.handleTapEvent(type: .keyUp, event: tab) != nil)
+        manager.setSuspended(false)
+        tab.flags = []
+        #expect(manager.handleTapEvent(type: .flagsChanged, event: tab) != nil)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        #expect(delegate.triggers == [.allWindows])
+        #expect(delegate.cancels == 1)
+        #expect(delegate.commits == 0)
+    }
+
+    @MainActor @Test(arguments: [false, true])
+    func suspensionCancelsWatchdogAndQueuedCommits(_ commitAlreadyQueued: Bool) async throws {
+        let manager = HotkeyManager(allWindowsChord: SettingsStore.defaultAllWindowsChord,
+                                    currentAppChord: SettingsStore.defaultCurrentAppChord)
+        let delegate = RecordingHotkeyDelegate()
+        manager.delegate = delegate
+        let tab = try #require(CGEvent(keyboardEventSource: nil, virtualKey: UInt16(kVK_Tab), keyDown: true))
+        tab.flags = .maskCommand
+        #expect(manager.handleTapEvent(type: .keyDown, event: tab) == nil)
+        if commitAlreadyQueued {
+            tab.flags = []
+            #expect(manager.handleTapEvent(type: .flagsChanged, event: tab) != nil)
+        }
+        manager.setSuspended(true)
+        for _ in 0..<100 {
+            if delegate.cancels > 0 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(delegate.cancels == 1)
+        #expect(delegate.commits == 0)
+    }
+
     @Test func currentAppChordStepsInsideAllWindowsSession() {
         let chord = Chord(keyCode: 50, modifiers: command)
         let sessionChord = Chord(keyCode: 48, modifiers: command)

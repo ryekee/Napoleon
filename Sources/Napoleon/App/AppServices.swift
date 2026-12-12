@@ -98,22 +98,28 @@ final class AppServices {
         // TIS API。
         _ = KeyTranslator.shared
 
-        // Task 20：辅助功能授权被吊销/重新授予时，除了原有的日志，还要把状态同步给
-        // `PermissionsManager`——菜单栏图标的警示与设置界面的权限区都读它。
-        inputSafetyMonitor.onAccessibilityChanged = { [weak self] trusted in
-            Self.logger.warning("Accessibility trust changed: \(trusted, privacy: .public)")
-            self?.permissions.accessibilityTrustDidChange(trusted)
+        hotkey.delegate = switcherController
+        hotkey.onStateChanged = { [weak permissions] state in
+            guard let permissions, permissions.hotkeyState != state else { return }
+            permissions.hotkeyState = state
+        }
+        inputSafetyMonitor.onAccessibilityChanged = { [weak permissions] in
+            permissions?.refresh(retryUnavailable: true)
         }
         inputSafetyMonitor.startObserving()
-        permissions.start()
+        permissions.start { [weak self] trusted in
+            guard let self else { return }
+            if trusted {
+                self.windowStore.start()
+            } else {
+                self.windowStore.stop()
+            }
+            self.hotkey.setEnabled(trusted)
+        }
 
         // `warmUp()` 把 SCK 首调 ~163ms 的冷启动成本挪到 App 启动阶段付掉。起独立 `Task`
         // （不 block 启动流程），跟 `windowStore.start()` 谁先跑完没有先后依赖。
         Task { [thumbnails] in await thumbnails.warmUp() }
-
-        windowStore.start()
-        hotkey.delegate = switcherController
-        hotkey.start()
 
         // 设置窗口内容延迟到真正打开时才构造（`makeContent` 是闭包）——绝大多数启动用户根本
         // 不会打开设置，没必要在启动路径上付 SwiftUI 首次布局的成本。
@@ -143,6 +149,9 @@ final class AppServices {
                 self.windowStore.forget(windowID: closingWindowID)
             }
             self.windowStore.requestRefresh()
+        }
+        settingsWindow.onPermissionsVisibilityChanged = { [weak permissions] visible in
+            permissions?.setVisible(visible, for: .permissions)
         }
         self.settingsWindow = settingsWindow
 
