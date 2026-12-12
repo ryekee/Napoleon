@@ -165,13 +165,14 @@ import Testing
 
 @Suite struct WindowFocusIdentityTests {
     @Test func focusedAttachedSheetResolvesToItsOwnerWindow() {
-        let target = WindowStore.canonicalFocusID(
-            resolvedID: 9,
-            knownWindowIDs: [1, 2],
-            suppressedOwnerIDs: [9: 1]
-        )
-
-        #expect(target == 1)
+        let owner = WindowInfo(id: 1, pid: 10, appName: "Notes", appBundleID: nil, title: "Note")
+        let registry = CanonicalWindowRegistry(initialState: WindowState(windows: [owner]))
+        let sheet = WindowEnumerator.SuppressedWindow(id: 9, pid: 10, ownerID: 1,
+                                                      element: AXUIElementCreateApplication(10))
+        #expect(WindowStore.suppressedOwner(sheet, pid: 10, in: registry) == 1)
+        #expect(WindowStore.suppressedOwner(sheet, pid: 20, in: registry) == nil)
+        #expect(WindowStore.suppressedOwner(sheet, pid: 10, in: .init()) == nil)
+        #expect(WindowStore.suppressedOwner(nil, pid: 10, in: registry) == nil)
     }
 }
 

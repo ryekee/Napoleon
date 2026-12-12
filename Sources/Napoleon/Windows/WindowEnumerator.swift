@@ -333,18 +333,7 @@ final class WindowEnumerator: Sendable {
             return nil
         }
 
-        // 没有 CGWindowID 就没法后续做聚焦目标匹配/去重/缩略图关联，跳过该窗口。
-        //
-        // O4：`_AXUIElementGetWindow`（`resolver.windowID(for:)` 的唯一路径，见
-        // `WindowIDResolver`）对绝大多数窗口都能成功，但少数边缘 App（老 Carbon 应用、部分
-        // Java AWT 窗口）会让它返回 nil，此时窗口被静默跳过、永远不会出现在切换器里，对用户
-        // 而言是无法解释的「App 明明开着但看不到」。记一条 debug/info 级 log（带 pid + subrole
-        // + title）方便事后诊断，而不是让这类窗口无声无息地消失在日志里。
-        //
-        // 注意：`WindowIDResolver.bestMatch(...)` 这个打分降级路径目前**没有**接到这里
-        // ——见该方法处的注释：它已经实现且有测试覆盖，但要接上去需要调用方先构建一份
-        // `[WindowCandidate]`（来自 `CGWindowListCopyWindowInfo` 之类的枚举源），这部分本次
-        // 有意不做（out of scope），v1 依赖私有 `_AXUIElementGetWindow` 已能覆盖几乎所有窗口。
+        // 身份无法核实时跳过，记录诊断信息，窗口标题保持私密。
         guard let windowID = resolver.windowID(for: element) else {
             let subrole = Self.stringAttribute(element, kAXSubroleAttribute) ?? "<nil>"
             Self.logger.info("""

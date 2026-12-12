@@ -436,10 +436,8 @@ final class AXObserverController {
 
 // MARK: - AXUIElement Hashable wrapper
 
-/// `AXUIElement`（`AXUIElementRef` = `CFTypeRef`）本身不是 `Hashable`——它是一个 Core Foundation
-/// 对象，相等性/哈希要用 `CFEqual`/`CFHash`，不能用默认的对象身份比较。用来在
-/// `Set<AXUIElementKey>` 里记录「已经注册过窗口级通知的窗口」。
-private struct AXUIElementKey: Hashable {
+/// 观察者和窗口反向索引共用 Core Foundation 的相等性与哈希语义。
+struct AXUIElementKey: Hashable {
     let element: AXUIElement
 
     static func == (lhs: AXUIElementKey, rhs: AXUIElementKey) -> Bool {

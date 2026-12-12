@@ -48,12 +48,12 @@ import Testing
     @Test func strongSurfaceCandidatesRequireExactCurrentSpaceEvidence() {
         let frame = CGRect(x: 0, y: 40, width: 1_426, height: 912)
         let candidates = [
-            screenWindow(6091, title: "2026.08", frame: frame),
-            screenWindow(7329, title: "Downloads", frame: frame),
-            screenWindow(8001, title: "Background Tab", frame: frame),
-            screenWindow(8002, title: "Offscreen", frame: frame, isOnScreen: false),
-            screenWindow(8003, title: "Suppressed", frame: frame),
-            screenWindow(8004, title: "Floating", frame: frame)
+            screenWindow(6091, frame: frame),
+            screenWindow(7329, frame: frame),
+            screenWindow(8001, frame: frame),
+            screenWindow(8002, frame: frame, isOnScreen: false),
+            screenWindow(8003, frame: frame),
+            screenWindow(8004, frame: frame)
         ]
         let layers = WindowLayerSnapshot(
             switchableWindows: [6091: 651, 7329: 651, 8001: 651, 8002: 651, 8003: 651],
@@ -89,7 +89,6 @@ import Testing
 
     private func screenWindow(
         _ id: WindowID,
-        title: String,
         frame: CGRect,
         isOnScreen: Bool = true
     ) -> ScreenWindow {
@@ -98,7 +97,6 @@ import Testing
             pid: 651,
             appName: "Finder",
             appBundleID: "com.apple.finder",
-            title: title,
             frame: frame,
             isOnScreen: isOnScreen
         )

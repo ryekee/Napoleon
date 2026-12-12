@@ -115,6 +115,16 @@ import Testing
         #expect(targets == Set(windows.prefix(2).map(WindowCloseTarget.init)))
     }
 
+    @MainActor @Test func stackedThumbnailsUseOnlyTwoOtherWindowsInMRUOrder() {
+        let windows = (1...4).map { window(id: WindowID($0), pid: 10, bundleID: "a") }
+        let view = SwitcherView(frame: .zero)
+        var requests: [WindowID] = []
+        _ = view.render(items: [SwitcherItem(windows, primaryIndex: 1)], selected: 0,
+                        query: "", groupingByApplication: true, showsGroupingToggle: true,
+                        iconProvider: { _ in nil }, thumbnailProvider: { requests.append($0); return nil })
+        #expect(requests == [1, 3, 2])
+    }
+
     @Test func cyclingPrimaryKeepsStableCardIdentityAndWraps() {
         let item = SwitcherItem([
             window(id: 1, pid: 10, bundleID: "a", title: "One"),
@@ -125,7 +135,6 @@ import Testing
         let second = item.steppingPrimary(backward: false)
         #expect(second.id == 1)
         #expect(second.primary.id == 2)
-        #expect(second.secondaryWindows.map(\.id) == [1, 3])
         #expect(second.steppingPrimary(backward: true).primary.id == 1)
         #expect(item.steppingPrimary(backward: true).primary.id == 3)
     }

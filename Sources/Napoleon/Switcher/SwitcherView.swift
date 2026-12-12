@@ -94,11 +94,6 @@ struct SwitcherItem: Equatable {
     var primary: WindowInfo { windows[primaryIndex] }
     /// 卡片身份始终取组内 MRU 第一扇窗口，组内切换正面截图时仍能复用同一张 CALayer 卡片。
     var id: WindowID { windows[0].id }
-    var secondaryWindows: [WindowInfo] {
-        windows.enumerated().compactMap { index, window in
-            index == primaryIndex ? nil : window
-        }
-    }
 
     init(_ windows: [WindowInfo], primaryIndex: Int = 0) {
         precondition(!windows.isEmpty)

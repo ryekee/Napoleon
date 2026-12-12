@@ -23,7 +23,7 @@ import os
 /// 主动刷新/预抓）是 Task 16——这里只提供 `capture`/`cached`/`setShareableContent`/
 /// `refreshShareableContent`/`warmUp` 五个方法给它编排用。
 ///
-/// **权限诊断**：跟 `ScreenWindowLister` 同一套风格——`CGPreflightScreenCaptureAccess()`
+/// **权限诊断**：`CGPreflightScreenCaptureAccess()`
 /// 短路（未授权时这次 XPC 请求注定失败，直接跳过并记 warning，不产生噪音/权限提示）+
 /// `do/catch` 替换 `try?`（授权了但仍失败时记 error，而不是静默返回 nil，方便排查
 /// 「为什么缩略图消失了」）。

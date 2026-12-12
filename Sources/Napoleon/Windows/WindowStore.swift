@@ -23,12 +23,6 @@ final class WindowStore {
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5)
     }()
 
-    private typealias SuppressedTarget = (
-        pid: ProcessID,
-        ownerID: WindowID,
-        element: AXUIElement
-    )
-
     private struct WindowHandle: @unchecked Sendable {
         let id: WindowID
         let pid: ProcessID
@@ -49,9 +43,9 @@ final class WindowStore {
     private let includesOtherSpaces: @MainActor () -> Bool
 
     private var handles: [WindowID: AXUIElement] = [:]
-    private var reverse: [AXElementKey: WindowID] = [:]
-    private var suppressedWindows: [WindowID: SuppressedTarget] = [:]
-    private var suppressedReverse: [AXElementKey: WindowID] = [:]
+    private var reverse: [AXUIElementKey: WindowID] = [:]
+    private var suppressedWindows: [WindowID: WindowEnumerator.SuppressedWindow] = [:]
+    private var suppressedReverse: [AXUIElementKey: WindowID] = [:]
     private var lastFocusedID: WindowID?
 
     private var lastDesktopSpaceIDs: Set<Int> = []
@@ -65,7 +59,6 @@ final class WindowStore {
     private var auditInFlight = false
     private var auditQueued = false
     private var isStarted = false
-    private var isStopped = true
 
     init(
         initialState: WindowState = .init(),
@@ -90,7 +83,6 @@ final class WindowStore {
     func start() {
         guard !isStarted else { return }
         isStarted = true
-        isStopped = false
         _ = Self.configureSystemWideMessagingTimeout
 
         observer.onNotification = { [weak self] in self?.handle($0) }
@@ -138,7 +130,6 @@ final class WindowStore {
     func stop() {
         guard isStarted else { return }
         isStarted = false
-        isStopped = true
         environmentEpoch &+= 1
 
         pendingAudit?.cancel()
@@ -254,7 +245,7 @@ final class WindowStore {
     }
 
     private func scheduleAudit() {
-        guard !isStopped else { return }
+        guard isStarted else { return }
         pendingAudit?.cancel()
         let item = DispatchWorkItem { [weak self] in
             Task { @MainActor in
@@ -270,7 +261,7 @@ final class WindowStore {
     }
 
     private func auditNow() async {
-        guard !isStopped else { return }
+        guard isStarted else { return }
         guard !auditInFlight else {
             auditQueued = true
             return
@@ -279,7 +270,7 @@ final class WindowStore {
         auditInFlight = true
         defer {
             auditInFlight = false
-            if auditQueued, !isStopped {
+            if auditQueued, isStarted {
                 auditQueued = false
                 Task { @MainActor [weak self] in await self?.auditNow() }
             }
@@ -299,7 +290,7 @@ final class WindowStore {
         async let livenessTask = Self.probeWindowLiveness(handleProbes)
         let (axResult, content, liveness) = await (axTask, contentTask, livenessTask)
 
-        guard !isStopped else { return }
+        guard isStarted else { return }
         guard Self.auditResultIsCurrent(
             capturedEnvironment: capturedEnvironmentEpoch,
             currentEnvironment: environmentEpoch,
@@ -631,7 +622,7 @@ final class WindowStore {
     }
 
     private func handleWindowDestroyed(element: AXUIElement) {
-        let key = AXElementKey(element: element)
+        let key = AXUIElementKey(element: element)
         if let id = suppressedReverse.removeValue(forKey: key) {
             suppressedWindows.removeValue(forKey: id)
             return
@@ -759,24 +750,20 @@ final class WindowStore {
     private func registerHandle(_ element: AXUIElement, for id: WindowID) {
         removeHandle(id)
         handles[id] = element
-        reverse[AXElementKey(element: element)] = id
+        reverse[AXUIElementKey(element: element)] = id
     }
 
     private func removeHandle(_ id: WindowID) {
         guard let element = handles.removeValue(forKey: id) else { return }
-        reverse.removeValue(forKey: AXElementKey(element: element))
+        reverse.removeValue(forKey: AXUIElementKey(element: element))
     }
 
     private func registerSuppressed(_ window: WindowEnumerator.SuppressedWindow) {
         if let old = suppressedWindows[window.id] {
-            suppressedReverse.removeValue(forKey: AXElementKey(element: old.element))
+            suppressedReverse.removeValue(forKey: AXUIElementKey(element: old.element))
         }
-        suppressedWindows[window.id] = (
-            pid: window.pid,
-            ownerID: window.ownerID,
-            element: window.element
-        )
-        suppressedReverse[AXElementKey(element: window.element)] = window.id
+        suppressedWindows[window.id] = window
+        suppressedReverse[AXUIElementKey(element: window.element)] = window.id
         registry.remove(window.id)
         removeHandle(window.id)
     }
@@ -785,7 +772,7 @@ final class WindowStore {
         let ids = suppressedWindows.compactMap { $0.value.pid == pid ? $0.key : nil }
         for id in ids {
             guard let target = suppressedWindows.removeValue(forKey: id) else { continue }
-            suppressedReverse.removeValue(forKey: AXElementKey(element: target.element))
+            suppressedReverse.removeValue(forKey: AXUIElementKey(element: target.element))
         }
     }
 
@@ -801,30 +788,24 @@ final class WindowStore {
     }
 
     private func canonicalWindowID(for element: AXUIElement, pid: ProcessID) -> WindowID? {
-        let key = AXElementKey(element: element)
+        let key = AXUIElementKey(element: element)
         if let id = reverse[key], registry.contains(id, pid: pid) { return id }
         if let sheetID = suppressedReverse[key],
-           let suppressed = suppressedWindows[sheetID],
-           suppressed.pid == pid,
-           registry.contains(suppressed.ownerID, pid: pid) {
-            return suppressed.ownerID
+           let owner = Self.suppressedOwner(suppressedWindows[sheetID], pid: pid, in: registry) {
+            return owner
         }
         guard let resolvedID = resolver.windowID(for: element) else { return nil }
         if registry.contains(resolvedID, pid: pid) { return resolvedID }
-        guard let suppressed = suppressedWindows[resolvedID],
-              suppressed.pid == pid,
-              registry.contains(suppressed.ownerID, pid: pid) else { return nil }
-        return suppressed.ownerID
+        return Self.suppressedOwner(suppressedWindows[resolvedID], pid: pid, in: registry)
     }
 
-    nonisolated static func canonicalFocusID(
-        resolvedID: WindowID,
-        knownWindowIDs: Set<WindowID>,
-        suppressedOwnerIDs: [WindowID: WindowID]
+    nonisolated static func suppressedOwner(
+        _ sheet: WindowEnumerator.SuppressedWindow?,
+        pid: ProcessID,
+        in registry: CanonicalWindowRegistry
     ) -> WindowID? {
-        if knownWindowIDs.contains(resolvedID) { return resolvedID }
-        guard let ownerID = suppressedOwnerIDs[resolvedID], knownWindowIDs.contains(ownerID) else { return nil }
-        return ownerID
+        guard let sheet, sheet.pid == pid, registry.contains(sheet.ownerID, pid: pid) else { return nil }
+        return sheet.ownerID
     }
 
     nonisolated static func auditResultIsCurrent(
@@ -844,17 +825,5 @@ final class WindowStore {
             &value
         ) == .success else { return "" }
         return value as? String ?? ""
-    }
-}
-
-private struct AXElementKey: Hashable {
-    let element: AXUIElement
-
-    static func == (lhs: AXElementKey, rhs: AXElementKey) -> Bool {
-        CFEqual(lhs.element, rhs.element)
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(CFHash(element))
     }
 }
