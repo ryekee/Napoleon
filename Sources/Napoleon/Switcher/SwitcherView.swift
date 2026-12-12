@@ -579,10 +579,7 @@ final class SwitcherView: NSView {
     /// underlying `WindowCardLayer` per `WindowID` (see `cardLayers`) so unchanged cards don't
     /// lose fade-in state.
     ///
-    /// Returns `columns` (Task 19's `SelectionModel.moveInGrid` needs it for grid navigation) and
-    /// `contentSize` (Task 19 passes it straight to `OverlayPanel.present`; task UI-Tweak grows
-    /// its height by `SwitcherMetrics.searchBarHeight` to make room for the search bar above the
-    /// grid — see `computeLayout`).
+    /// The panel uses the same screen as the grid for placement and backing scale.
     @discardableResult
     func render(
         items: [SwitcherItem],
@@ -593,17 +590,19 @@ final class SwitcherView: NSView {
         showsGroupingToggle: Bool,
         iconProvider: (WindowInfo) -> NSImage?,
         thumbnailProvider: (WindowID) -> CGImage?
-    ) -> (columns: Int, contentSize: CGSize) {
+    ) -> (columns: Int, contentSize: CGSize, screen: NSScreen) {
         let screen = Self.screenUnderMouse()
-        let reference = Self.computeLayout(
-            count: unfilteredCount ?? items.count, maxOverlayWidth: screen.visibleFrame.width * 0.9,
-            maxOverlayHeight: screen.visibleFrame.height * 0.9, style: style
-        )
-        let layout = Self.computeLayout(
-            count: items.count, maxOverlayWidth: screen.visibleFrame.width * 0.9,
-            maxOverlayHeight: screen.visibleFrame.height * 0.9, style: style
-        )
-        placementSize = reference.contentSize
+        let visible = screen.visibleFrame
+        func layoutForCount(_ count: Int) -> LayoutResult {
+            Self.computeLayout(count: count, maxOverlayWidth: visible.width * 0.9,
+                               maxOverlayHeight: visible.height * 0.9, style: style)
+        }
+        let layout = layoutForCount(items.count)
+        if let unfilteredCount, unfilteredCount != items.count {
+            placementSize = layoutForCount(unfilteredCount).contentSize
+        } else {
+            placementSize = layout.contentSize
+        }
         let size = CGSize(width: placementSize.width, height: layout.contentSize.height)
         setFrameSize(size)
         let gridTop = SwitcherMetrics.containerPadding + SwitcherMetrics.searchBarHeight
@@ -694,7 +693,7 @@ final class SwitcherView: NSView {
         }
 
         lastHoverIndex = nil // card identities under the cursor may have shifted; re-establish on next mouse event
-        return (columns: layout.columns, contentSize: size)
+        return (columns: layout.columns, contentSize: size, screen: screen)
     }
 
     /// Positions and re-strings the display-only search bar for this render pass. `contentWidth`
@@ -1028,11 +1027,7 @@ final class SwitcherView: NSView {
 
     // MARK: - Mouse-screen detection
 
-    /// Mirrors `OverlayPanel.screenUnderMouse()` (Task 17) — same "which display is the user
-    /// pointing at" question, needed independently here for the `maxOverlayWidth` layout budget.
-    /// This runs on every `render(...)` call (including the very first one of a session, before
-    /// `OverlayPanel.present` has positioned anything yet), so it can't just read the panel's
-    /// current screen back.
+    /// Pick once per render, including when the pointer moves between displays.
     private static func screenUnderMouse() -> NSScreen {
         let location = NSEvent.mouseLocation
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(location) }) {

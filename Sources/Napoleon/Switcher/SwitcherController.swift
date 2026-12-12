@@ -4,19 +4,8 @@ import Foundation
 import NapoleonCore
 import os
 
-/// Task 19：把前面全部组件（`HotkeyManager` / `WindowStore` / `ThumbnailService` /
-/// `WindowFocuser` / `OverlayPanel` / `SwitcherView` / `SelectionModel` / `WindowFilter` /
-/// `SettingsStore`）编排成真正的切换器——本类型是唯一的 `HotkeyManagerDelegate`，取代
-/// `NapoleonApp.swift` 里全部 TEMP 接线。
-///
-/// **修的三个真机 bug**：
-/// 1. `commitFocus()` 聚焦 `items[selection.index].primary`——真实选中项，不再是固定的 `MRU[1]`。
-/// 2. 有 AX 句柄（当前 Space）走 `WindowFocuser.focus`；没有句柄（跨 Space/全屏）走
-///    `WindowFocuser.focusApp(pid:)`。
-/// 3. 显示范围默认「当前 Space + 全屏」（`SettingsStore.includeOtherSpaces` 默认 `false`，桌面
-///    列表保持干净）；当用户被困在全屏 Space 时，`handleTrigger` 把 `snapshot()` 带回的
-///    `currentSpaceIsFullscreen` 传给 `WindowFilter.apply`，临时放开跨 Space 过滤，让桌面窗口
-///    重新进入列表，从而能借切换器切回桌面（focusApp 兜底完成跨 Space 聚焦）。
+/// 每次会话从内存快照生成卡片，搜索和分组只改变展示与选择。
+/// 优先用 AX 句柄精确聚焦。跨 Space 缺少句柄时只能尝试激活应用。
 ///
 /// **会话状态**：一次 `hotkeyDidTrigger` → `hotkeyDidCommit`/`hotkeyDidCancel` 之间有效，
 /// commit/cancel 都会清空（`resetSessionState()`），下次 trigger 重新建立——不跨会话残留。
@@ -65,12 +54,17 @@ final class SwitcherController: HotkeyManagerDelegate {
     /// 快速切换聚合方式时维护两份列表而发生漂移。
     private var items: [SwitcherItem] {
         let result = SwitcherItem.make(from: ordered, groupByApplication: isApplicationGroupingActive)
-        guard isApplicationGroupingActive else { return result }
+        guard isApplicationGroupingActive, !groupPrimaryWindowIDs.isEmpty else { return result }
         return result.map { item in
             guard let selectedWindowID = groupPrimaryWindowIDs[item.id] else { return item }
             return item.selectingWindow(id: selectedWindowID)
         }
     }
+    private var selectedWindow: WindowInfo? {
+        let current = items
+        return current.indices.contains(selection.index) ? current[selection.index].primary : nil
+    }
+
     private var unfilteredSearchCount: Int? {
         guard !query.isEmpty else { return nil }
         if isApplicationGroupingActive {
@@ -101,7 +95,7 @@ final class SwitcherController: HotkeyManagerDelegate {
     /// 面板这次会话是否已经真正显示过——`false` 时 forward/backward/move/deleteChar 只更新
     /// 内部 `selection`，不触碰 UI（还没到显示延迟阈值）；`hotkeyDidReceiveChar` 是唯一在
     /// `false` 时会主动翻成 `true` 的入口（用户开始打字说明想要看到面板）。
-    private var shown = false
+    private var shown: Bool { switcherView != nil }
     /// 只允许当前会话的异步抓图更新可见卡片。
     private var sessionToken = 0
 
@@ -157,7 +151,7 @@ final class SwitcherController: HotkeyManagerDelegate {
     }
 
     nonisolated func hotkeyDidCancel() {
-        MainActor.assumeIsolated { self.handleCancel() }
+        MainActor.assumeIsolated { self.finishSession(focus: false) }
     }
 
     nonisolated func hotkeyDidCommit() {
@@ -191,7 +185,6 @@ final class SwitcherController: HotkeyManagerDelegate {
         ordered = filtered
         query = ""
         columns = 1
-        shown = false
         switcherView = nil
         groupPrimaryWindowIDs = [:]
         let count = items.count
@@ -224,20 +217,10 @@ final class SwitcherController: HotkeyManagerDelegate {
         let updated = filteredSnapshot(order: MRUTracker(order: previousIDs))
         guard updated != baseFiltered else { return }
 
-        let previousItems = items
-        let selectedID = previousItems.indices.contains(selection.index) ? previousItems[selection.index].primary.id : nil
+        let selectedID = selectedWindow?.id
         baseFiltered = updated
         ordered = WindowFilter.search(updated, query: query, includePinyin: settings.pinyinSearchEnabled)
-        let refreshedItems = items
-        selection.setCount(refreshedItems.count)
-        if let selectedID,
-           let index = refreshedItems.firstIndex(where: { $0.windows.contains { $0.id == selectedID } }) {
-            selection.select(index)
-            if isApplicationGroupingActive {
-                groupPrimaryWindowIDs[refreshedItems[index].id] = selectedID
-            }
-        }
-        rerender()
+        renderPreservingSelection(selectedID)
         let knownIDs = Set(previousIDs)
         let added = updated.filter { !knownIDs.contains($0.id) }
         if !added.isEmpty {
@@ -250,10 +233,9 @@ final class SwitcherController: HotkeyManagerDelegate {
     /// `present()` 是由那个 `DispatchWorkItem` 自己触发的（此时 cancel 自身是无害的 no-op），
     /// 还是被 `handleReceiveChar` 提前调用的（这次必须取消，否则延迟到点后那个旧
     /// `DispatchWorkItem` 会再触发一次，重复 present）。
-    private func present() {
+    private func present(_ searchResults: [SwitcherItem]? = nil) {
         pendingShow?.cancel()
         pendingShow = nil
-        shown = true
 
         let style = currentStyle()
         let view = SwitcherView(frame: .zero, style: style)
@@ -281,22 +263,7 @@ final class SwitcherController: HotkeyManagerDelegate {
         }
         switcherView = view
 
-        let (cols, size) = view.render(
-            items: items,
-            unfilteredCount: unfilteredSearchCount,
-            selected: selection.index,
-            query: query,
-            groupingByApplication: isApplicationGroupingActive,
-            showsGroupingToggle: mode == .allWindows,
-            iconProvider: Self.icon(for:),
-            thumbnailProvider: { [thumbnails] id in thumbnails.cached(id) }
-        )
-        columns = cols
-
-        overlay.setContentView(view)
-        overlay.present(contentSize: size, placementSize: view.placementSize)
-        view.updateCloseButtonUnderPointer()
-
+        render(searchResults ?? items)
         fetchThumbnails(for: ordered, token: sessionToken, captureSize: thumbnailCaptureSize(for: style))
     }
 
@@ -332,10 +299,10 @@ final class SwitcherController: HotkeyManagerDelegate {
     }
 
     /// 窗口列表、分组或目标屏幕改变时，重新布局并定位面板。
-    private func rerender() {
+    private func render(_ current: [SwitcherItem]) {
         guard let view = switcherView else { return }
-        let (cols, size) = view.render(
-            items: items,
+        let layout = view.render(
+            items: current,
             unfilteredCount: unfilteredSearchCount,
             selected: selection.index,
             query: query,
@@ -344,8 +311,10 @@ final class SwitcherController: HotkeyManagerDelegate {
             iconProvider: Self.icon(for:),
             thumbnailProvider: { [thumbnails] id in thumbnails.cached(id) }
         )
-        columns = cols
-        overlay.present(contentSize: size, placementSize: view.placementSize, topLeft: closeLayoutAnchor)
+        columns = layout.columns
+        if overlay.contentView !== view { overlay.contentView = view }
+        overlay.present(contentSize: layout.contentSize, placementSize: view.placementSize,
+                        on: layout.screen, topLeft: closeLayoutAnchor)
         view.updateCloseButtonUnderPointer()
     }
 
@@ -353,7 +322,7 @@ final class SwitcherController: HotkeyManagerDelegate {
         guard let view = switcherView else { return }
         // Moving to another display can change both grid width and backing scale.
         if let screen = overlay.screen, !screen.frame.contains(NSEvent.mouseLocation) {
-            rerender()
+            render(items)
         } else {
             view.updateSelection(selection.index)
         }
@@ -371,7 +340,7 @@ final class SwitcherController: HotkeyManagerDelegate {
 
     private func handleStepWithinGroup(backward: Bool) {
         guard isApplicationGroupingActive else { return }
-        let currentItems = items
+        var currentItems = items
         guard currentItems.indices.contains(selection.index) else { return }
 
         let current = currentItems[selection.index]
@@ -379,7 +348,8 @@ final class SwitcherController: HotkeyManagerDelegate {
         guard next.primary.id != current.primary.id else { return }
 
         groupPrimaryWindowIDs[current.id] = next.primary.id
-        if shown { rerender() }
+        currentItems[selection.index] = next
+        render(currentItems)
     }
 
     private func handleMove(dx: Int, dy: Int) {
@@ -392,11 +362,11 @@ final class SwitcherController: HotkeyManagerDelegate {
     /// 打字就是想要看到面板，不用等显示延迟阈值。
     private func handleReceiveChar(_ s: String) {
         query += s
-        recomputeSearch()
+        let results = recomputeSearch()
         if shown {
-            rerender()
+            render(results)
         } else {
-            present()
+            present(results)
         }
     }
 
@@ -407,52 +377,44 @@ final class SwitcherController: HotkeyManagerDelegate {
         if !query.isEmpty {
             query.removeLast()
         }
-        recomputeSearch()
-        if shown { rerender() }
+        render(recomputeSearch())
     }
 
-    private func recomputeSearch() {
+    private func recomputeSearch() -> [SwitcherItem] {
         closeLayoutAnchor = nil
         // 拼音是否参与匹配现读设置——开关下一次按键即生效（见 `WindowFilter.search`）。
         let results = WindowFilter.search(baseFiltered, query: query, includePinyin: settings.pinyinSearchEnabled)
         recordSearch(query, results)
         ordered = results
         groupPrimaryWindowIDs = [:]
-        selection.setCount(items.count)
+        let current = items
+        selection.setCount(current.count)
         selection.resetSelection()
+        return current
     }
 
-    /// 顶部快捷按钮只服务“全部窗口”模式。切换后持久化同一设置，并尽量保留原先选中的窗口/App，
-    /// 避免卡片数量改变时选中态跳到无关目标。
     private func toggleApplicationGrouping() {
         guard mode == .allWindows else { return }
         closeLayoutAnchor = nil
-        let selectedWindowID: WindowID? = items.indices.contains(selection.index)
-            ? items[selection.index].primary.id
-            : nil
-
+        let selectedID = selectedWindow?.id
         settings.groupWindowsByApplication.toggle()
         groupPrimaryWindowIDs = [:]
-        selection.setCount(items.count)
-
-        if let selectedWindowID,
-           let newIndex = items.firstIndex(where: { item in item.windows.contains { $0.id == selectedWindowID } }) {
-            selection.select(newIndex)
-            if isApplicationGroupingActive {
-                groupPrimaryWindowIDs[items[newIndex].id] = selectedWindowID
-            }
-        } else {
-            selection.resetSelection()
-        }
-        rerender()
+        selection.resetSelection()
+        renderPreservingSelection(selectedID)
     }
 
-    /// Esc：取消未到点的显示延迟、收起面板、清空会话——**不聚焦任何窗口**。
-    private func handleCancel() {
-        pendingShow?.cancel()
-        pendingShow = nil
-        overlay.dismiss()
-        resetSessionState()
+    /// 分组和关窗后尽量保留同一扇窗口。关掉原目标时，setCount 会把旧索引限制在有效范围。
+    private func renderPreservingSelection(_ id: WindowID?) {
+        var current = items
+        selection.setCount(current.count)
+        if let id, let index = current.firstIndex(where: { $0.windows.contains { $0.id == id } }) {
+            selection.select(index)
+            if isApplicationGroupingActive {
+                groupPrimaryWindowIDs[current[index].id] = id
+                current[index] = current[index].selectingWindow(id: id)
+            }
+        }
+        render(current)
     }
 
     /// 鼠标点到浮层外：与 Esc 一样立即收起且不聚焦；另外主动结束 tap 线程 session，避免继续
@@ -460,13 +422,10 @@ final class SwitcherController: HotkeyManagerDelegate {
     private func handleOutsideClick() {
         guard !isTrackingGroupMenu else { return }
         cancelHotkeySession()
-        handleCancel()
+        finishSession(focus: false)
     }
 
-    /// commit（松开触发 chord 的修饰键，或鼠标点击卡片）的共同收尾：取消未到点的显示延迟、
-    /// 按需聚焦、收起面板、清空会话。`focus == false` 目前没有调用方用到（Esc 走独立的
-    /// `handleCancel`），保留这个参数是让「commit 但不聚焦」这类未来场景（如果有）不需要
-    /// 再拆一份重复的收尾逻辑。
+    /// 只有松开触发键或点击卡片才提交焦点。取消和提交都要清除延迟显示与会话状态。
     private func finishSession(focus: Bool) {
         pendingShow?.cancel()
         pendingShow = nil
@@ -477,17 +436,11 @@ final class SwitcherController: HotkeyManagerDelegate {
         resetSessionState()
     }
 
-    /// 问题 1/2 的核心修复：聚焦 `items[selection.index].primary`——真实选中的这一项，不再是固定的
-    /// `MRU[1]`。`selection.index` 由 `SelectionModel` 自身保证落在 `[0, count-1]`
-    /// （`count == items.count`，`setCount`/`select`/`moveInGrid` 全部会 clamp），这里的
-    /// guard 是最后一道防线，不依赖那个不变式。
     private func commitFocus() {
-        let currentItems = items
-        guard currentItems.indices.contains(selection.index) else {
-            Self.logger.info("commitFocus: no valid selection (count=\(currentItems.count, privacy: .public))")
+        guard let target = selectedWindow else {
+            Self.logger.info("commitFocus: no valid selection")
             return
         }
-        let target = currentItems[selection.index].primary
 
         if let element = handles[target.id] {
             let ok = WindowFocuser.focus(windowID: target.id, element: element, pid: target.pid)
@@ -517,7 +470,6 @@ final class SwitcherController: HotkeyManagerDelegate {
         selection = SelectionModel(count: 0)
         groupPrimaryWindowIDs = [:]
         switcherView = nil
-        shown = false
     }
 
     /// Deliver each capture directly to its visible card in the originating session.

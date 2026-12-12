@@ -1,8 +1,6 @@
 import AppKit
 
-/// 切换器浮层的窗口容器（spec §7.1，R5/R6）。**只负责「一个不抢焦点、全屏/多屏都能显示的
-/// 容器」**——内容视图由调用方（TEMP：`NapoleonApp.swift`；正式：Task 19 `SwitcherController`）
-/// 通过 `setContentView(_:)` 注入，键盘输入完全由 Task 19 的 CGEventTap 喂入，本类型不参与。
+/// 不抢焦点的跨屏切换器容器。控制器负责内容和键盘输入。
 ///
 /// **不抢焦点（核心约束）**：`.nonactivatingPanel` styleMask + 覆写 `canBecomeKey`/
 /// `canBecomeMain` 恒为 `false`——两者缺一不可：前者只是「允许」面板在不激活 App 的前提下显示，
@@ -55,16 +53,8 @@ final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    /// 把浮层内容视图设为 `view`（Task 19 传入真正的 `SwitcherView`；本任务 TEMP 传占位视图）。
-    func setContentView(_ view: NSView) {
-        contentView = view
-    }
-
-    /// 在鼠标所在屏居中显示浮层：定位鼠标屏 → 设 frame → 按该屏 backing scale 设
-    /// `contentView.layer.contentsScale` → `orderFrontRegardless()` 显示但不激活 App。
-    func present(contentSize: CGSize, placementSize: CGSize, topLeft: NSPoint? = nil) {
-        let screen = Self.screenUnderMouse()
-
+    /// 沿用布局时选定的屏幕，避免渲染途中光标跨屏导致尺寸和位置不一致。
+    func present(contentSize: CGSize, placementSize: CGSize, on screen: NSScreen, topLeft: NSPoint? = nil) {
         setContentSize(contentSize)
         let visible = screen.visibleFrame
         let preferred = topLeft ?? NSPoint(
@@ -130,16 +120,5 @@ final class OverlayPanel: NSPanel {
     private func cancelIfMouseIsOutside() {
         guard isVisible, !frame.contains(NSEvent.mouseLocation) else { return }
         onClickOutside?()
-    }
-
-    /// 鼠标当前所在的 `NSScreen`——遍历 `NSScreen.screens` 找 `frame` 包含
-    /// `NSEvent.mouseLocation` 的那一块；理论上鼠标必落在某块屏内，找不到（如显示器配置
-    /// 刚变化的过渡瞬间）时退回 `.main`，再退回第一块屏兜底，保证永远有一个非 nil 结果。
-    private static func screenUnderMouse() -> NSScreen {
-        let location = NSEvent.mouseLocation
-        if let screen = NSScreen.screens.first(where: { $0.frame.contains(location) }) {
-            return screen
-        }
-        return NSScreen.main ?? NSScreen.screens[0]
     }
 }
