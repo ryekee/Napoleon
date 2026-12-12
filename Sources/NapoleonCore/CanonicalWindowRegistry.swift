@@ -21,7 +21,6 @@ public struct CanonicalWindowRegistry: Equatable, Sendable {
     private struct Target: Equatable, Sendable {
         var info: WindowInfo
         var lifecycle: Lifecycle
-        var confirmedAbsences: Int
     }
 
     private var targets: [WindowID: Target]
@@ -32,7 +31,7 @@ public struct CanonicalWindowRegistry: Equatable, Sendable {
         targets = [:]
         insertionOrder = []
         for window in initialState.windows where targets[window.id] == nil {
-            targets[window.id] = Target(info: window, lifecycle: .active, confirmedAbsences: 0)
+            targets[window.id] = Target(info: window, lifecycle: .active)
             insertionOrder.append(window.id)
         }
 
@@ -92,7 +91,7 @@ public struct CanonicalWindowRegistry: Equatable, Sendable {
             insertionOrder.append(window.id)
             mru.register(window.id)
         }
-        targets[window.id] = Target(info: window, lifecycle: .active, confirmedAbsences: 0)
+        targets[window.id] = Target(info: window, lifecycle: .active)
     }
 
     /// 弱来源只能丰富已由 AX 建立的身份；同一 WindowID 被其它进程复用时也不会命中。
@@ -112,7 +111,6 @@ public struct CanonicalWindowRegistry: Equatable, Sendable {
         }
         if let isFullscreen { target.info.isFullscreen = isFullscreen }
         target.lifecycle = .active
-        target.confirmedAbsences = 0
         targets[windowID] = target
     }
 
@@ -139,16 +137,12 @@ public struct CanonicalWindowRegistry: Equatable, Sendable {
             if existingWindows[id] == pid {
                 target.info.isOnCurrentSpace = false
                 target.lifecycle = .active
-                target.confirmedAbsences = 0
+                targets[id] = target
+            } else if target.lifecycle == .active {
+                target.lifecycle = .quarantined
                 targets[id] = target
             } else {
-                target.confirmedAbsences += 1
-                if target.confirmedAbsences == 1 {
-                    target.lifecycle = .quarantined
-                    targets[id] = target
-                } else {
-                    remove(id)
-                }
+                remove(id)
             }
         }
     }
@@ -159,7 +153,6 @@ public struct CanonicalWindowRegistry: Equatable, Sendable {
         target.info.isHiddenApp = false
         target.info.isOnCurrentSpace = true
         target.lifecycle = .active
-        target.confirmedAbsences = 0
         targets[id] = target
         mru.recordFocus(id)
     }
