@@ -390,7 +390,9 @@ final class WindowStore {
             }
         }
         let isHidden = changes?.hidden ?? NSRunningApplication(processIdentifier: result.pid)?.isHidden
-        let windows = result.windows.map { window in
+        let windows = result.windows.compactMap { window -> WindowInfo? in
+            // 不完整枚举仍沿用已确认的父子关系，同一身份不能同时是独立窗口和附属对话框。
+            guard suppressedWindows[window.id]?.pid != result.pid else { return nil }
             var window = window
             if let changes, let current = registry.window(window.id), current.pid == result.pid {
                 if changes.titles.contains(window.id) {

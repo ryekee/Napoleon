@@ -216,6 +216,18 @@ final class WindowEnumerator: Sendable {
         }
     }
 
+    /// 只有缺失的标准窗口才会让 owner 产生歧义，缺少 ID 的 sheet 不会。
+    static func standardWindowIDs(in elements: [Element]) -> [WindowID] {
+        var ids: [WindowID] = []
+        for element in elements where element.role == nil || element.role == kAXWindowRole {
+            guard let subrole = element.subrole else { return [] }
+            guard subrole == kAXStandardWindowSubrole else { continue }
+            guard element.role != nil, let id = element.id else { return [] }
+            ids.append(id)
+        }
+        return ids
+    }
+
     func inspect(_ handle: AXUIElement) -> Element {
         Element(handle: handle, role: Self.stringAttribute(handle, kAXRoleAttribute),
                 subrole: Self.stringAttribute(handle, kAXSubroleAttribute), id: resolver.windowID(for: handle))
@@ -227,10 +239,7 @@ final class WindowEnumerator: Sendable {
         var suppressedWindows: [SuppressedWindow] = []
         var unresolved = elements.contains(where: \.isUnresolved)
         var suppressionIsComplete = !unresolved
-        // 另一扇标准窗口的身份未知时，不能凭剩下的唯一 ID 猜对话框的 owner。
-        let standardWindowIDs = unresolved ? [] : elements.compactMap {
-            $0.role == kAXWindowRole && $0.subrole == kAXStandardWindowSubrole ? $0.id : nil
-        }
+        let standardWindowIDs = Self.standardWindowIDs(in: elements)
 
         for element in elements {
             guard let id = element.id else { continue }

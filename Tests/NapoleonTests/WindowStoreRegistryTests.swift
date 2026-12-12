@@ -328,6 +328,31 @@ import Testing
         #expect(store.diagnosticState().mru.order == [1])
     }
 
+    @Test func partialAuditDoesNotRegisterAnAlreadyAttachedDialogTwice() {
+        let pid: ProcessID = 420001
+        let owner = window(1, pid: pid)
+        let dialog = window(2, pid: pid)
+        let independent = window(3, pid: pid)
+        let handle = AXUIElementCreateApplication(pid)
+        let attached = WindowEnumerator.SuppressedWindow(id: dialog.id, pid: pid, ownerID: owner.id, element: handle)
+        let store = WindowStore()
+        var presence: [WindowID: WindowPresence] = [:]
+        store.apply(.init(pid: pid, windows: [owner], handles: [:], suppressedWindows: [attached],
+                          suppressionIsComplete: true, failure: nil), presence: &presence)
+        #expect(store.snapshot().windows == [owner])
+        store.apply(.init(pid: pid, windows: [owner, dialog, independent], handles: [2: handle],
+                          suppressedWindows: [], suppressionIsComplete: false, failure: nil,
+                          hasUnresolvedWindows: true), presence: &presence)
+        #expect(store.snapshot().windows == [owner, independent])
+        #expect(store.snapshot().handles[2] == nil)
+        #expect(store.acceptFocusedElement(handle, pid: pid))
+        #expect(store.diagnosticState().mru.order == [1, 3])
+        store.apply(.init(pid: pid, windows: [owner, dialog, independent], handles: [2: handle],
+                          suppressedWindows: [], suppressionIsComplete: true, failure: nil), presence: &presence)
+        #expect(store.snapshot().windows.map(\.id) == [1, 3, 2])
+        #expect(store.snapshot().handles[2] != nil)
+    }
+
     private func window(
         _ id: WindowID,
         pid: ProcessID,

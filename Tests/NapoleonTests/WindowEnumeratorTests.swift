@@ -85,6 +85,22 @@ import Testing
         }
     }
 
+    @Test func onlyAnUnresolvedPotentialOwnerMakesModalOwnershipAmbiguous() {
+        let handle = AXUIElementCreateApplication(420001)
+        let owner = WindowEnumerator.Element(handle: handle, role: kAXWindowRole,
+                                               subrole: kAXStandardWindowSubrole, id: 1)
+        let sheet = WindowEnumerator.Element(handle: handle, role: kAXSheetRole, subrole: nil, id: nil)
+        let dialog = WindowEnumerator.Element(handle: handle, role: kAXWindowRole, subrole: kAXDialogSubrole, id: nil)
+        #expect(WindowEnumerator.standardWindowIDs(in: [owner, sheet, dialog]) == [1])
+        for missing in [
+            WindowEnumerator.Element(handle: handle, role: kAXWindowRole, subrole: kAXStandardWindowSubrole, id: nil),
+            .init(handle: handle, role: nil, subrole: kAXStandardWindowSubrole, id: 2),
+            .init(handle: handle, role: kAXWindowRole, subrole: nil, id: 2)
+        ] {
+            #expect(WindowEnumerator.standardWindowIDs(in: [owner, missing]).isEmpty)
+        }
+    }
+
     @Test func deliberateAuxiliaryWindowsDoNotBlockConfirmedRemoval() {
         let handle = AXUIElementCreateApplication(420001)
         let app = WindowEnumerator.AppSnapshot(pid: 420001, appName: "QA", appBundleID: nil, isHiddenApp: false)
