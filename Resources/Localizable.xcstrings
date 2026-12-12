@@ -552,35 +552,6 @@
         }
       }
     },
-    "Uses cached thumbnails only. No new screenshot will be taken.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Uses cached thumbnails only. No new screenshot will be taken."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅使用缓存缩略图，不会重新截图。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "僅使用快取縮圖，不會重新截圖。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "キャッシュ済みサムネイルのみを使用し、新しいスクリーンショットは撮りません。"
-          }
-        }
-      }
-    },
     "A larger cache keeps more thumbnails ready when you switch back and forth, at the cost of memory.": {
       "extractionState": "manual",
       "localizations": {
@@ -1103,35 +1074,6 @@
         }
       }
     },
-    "Could not read GitHub’s response": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not read GitHub’s response"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法解析 GitHub 返回的数据"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "無法解析 GitHub 回傳的資料"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHub の応答を読み取れませんでした"
-          }
-        }
-      }
-    },
     "Could not relaunch: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -1538,35 +1480,6 @@
         }
       }
     },
-    "Find Chinese window titles by typing Pinyin — “gouwu” matches “购物清单”.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Find Chinese window titles by typing Pinyin — “gouwu” matches “购物清单”."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "输入拼音即可搜索中文窗口标题——「gouwu」匹配「购物清单」。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "輸入拼音即可搜尋中文視窗標題——「gouwu」比對「购物清单」。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ピンインを入力して中国語のウインドウタイトルを検索します（「gouwu」で「购物清单」に一致）。"
-          }
-        }
-      }
-    },
     "General": {
       "extractionState": "manual",
       "localizations": {
@@ -1828,35 +1741,6 @@
         }
       }
     },
-    "Invalid release page URL": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid release page URL"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Release 页面地址无效"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Release 頁面位址無效"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "リリースページの URL が無効です"
-          }
-        }
-      }
-    },
     "Invalid update source: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -1969,35 +1853,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "ログイン時に起動"
-          }
-        }
-      }
-    },
-    "Match Chinese titles by Pinyin": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Match Chinese titles by Pinyin"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拼音匹配中文标题"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拼音比對中文標題"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ピンインで中国語タイトルを検索"
           }
         }
       }
@@ -2143,64 +1998,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "⌘/⌃/⌥ が必要"
-          }
-        }
-      }
-    },
-    "No releases published yet": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No releases published yet"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仓库还没有发布任何 Release"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "儲存庫尚未發布任何 Release"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "リリースがまだ公開されていません"
-          }
-        }
-      }
-    },
-    "Not checked yet": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not checked yet"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "尚未检查更新"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "尚未檢查更新"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未確認"
           }
         }
       }
@@ -2987,35 +2784,6 @@
         }
       }
     },
-    "Too many requests — try again later (GitHub rate limit)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Too many requests — try again later (GitHub rate limit)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请求过于频繁，请稍后再试（GitHub 限流）"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請求過於頻繁，請稍後再試（GitHub 限流）"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "リクエストが多すぎます。しばらくしてからお試しください（GitHub のレート制限）"
-          }
-        }
-      }
-    },
     "Type to search…": {
       "extractionState": "manual",
       "localizations": {
@@ -3070,35 +2838,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "取り消す"
-          }
-        }
-      }
-    },
-    "Update source not configured": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update source not configured"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更新源未配置"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更新來源未設定"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アップデート元が未設定"
           }
         }
       }
@@ -3447,90 +3186,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "⚠️ 画面収録の許可が必要（サムネール）…"
-          }
-        }
-      }
-    },
-    "Invalid update information": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid update information"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更新信息无效"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更新資訊無效"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アップデート情報が無効です"
-          }
-        }
-      }
-    },
-    "Update server denied access (HTTP 403)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update server denied access (HTTP 403)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更新服务器拒绝访问（HTTP 403）"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更新伺服器拒絕存取（HTTP 403）"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更新サーバーがアクセスを拒否しました（HTTP 403）"
-          }
-        }
-      }
-    },
-    "Too many update requests — try again later": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Too many update requests — try again later"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更新请求过多，请稍后重试"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更新請求過多，請稍後再試"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更新リクエストが多すぎます。後でもう一度お試しください"
           }
         }
       }
