@@ -42,6 +42,60 @@ import Testing
         #expect(result.appResults.first { $0.pid == 200 }?.semanticIsComplete == false)
     }
 
+    @Test func malformedElementArrayIsNotACompleteEmptyResult() {
+        let valid = AXUIElementCreateApplication(420001)
+        #expect(WindowEnumerator.validatedElements(nil) == nil)
+        #expect(WindowEnumerator.validatedElements("not an array" as CFString) == nil)
+        #expect(WindowEnumerator.validatedElements(["bad"] as CFArray) == nil)
+        #expect(WindowEnumerator.validatedElements([valid, "bad"] as CFArray) == nil)
+        #expect(WindowEnumerator.validatedElements([] as CFArray)?.isEmpty == true)
+        #expect(WindowEnumerator.validatedElements([valid] as CFArray)?.count == 1)
+    }
+
+    @MainActor @Test func unresolvedWindowMakesOnlyItsOwnApplicationPositiveOnly() {
+        let pid: ProcessID = 420001
+        let app = WindowEnumerator.AppSnapshot(pid: pid, appName: "QA", appBundleID: nil, isHiddenApp: false)
+        let mock = AXUIElementCreateApplication(pid)
+        let known = WindowEnumerator.Element(handle: mock, role: kAXWindowRole,
+                                             subrole: kAXStandardWindowSubrole, id: 1)
+        let enumerator = WindowEnumerator()
+        let other = WindowEnumerator.AppEnumerationResult(pid: 420002, windows: [], handles: [:],
+            suppressedWindows: [], suppressionIsComplete: true, failure: nil)
+        for unreadable in [
+            WindowEnumerator.Element(handle: mock, role: nil, subrole: kAXStandardWindowSubrole, id: 2),
+            .init(handle: mock, role: kAXWindowRole, subrole: nil, id: 2),
+            .init(handle: mock, role: kAXWindowRole, subrole: kAXStandardWindowSubrole, id: nil),
+            .init(handle: mock, role: kAXWindowRole, subrole: kAXDialogSubrole, id: nil),
+            .init(handle: mock, role: kAXSheetRole, subrole: nil, id: 2)
+        ] {
+            let partial = enumerator.enumerateWindows([known, unreadable], of: app)
+            let batch = WindowEnumerator.merge(appResults: [partial, other], windowLayerSnapshot: nil)
+            #expect(!batch.appResults[0].semanticIsComplete)
+            #expect(!batch.appResults[0].suppressionIsComplete)
+            #expect(batch.appResults[0].windows.map(\.id) == [1])
+            #expect(batch.appResults[1].semanticIsComplete)
+            let store = WindowStore(initialState: .init(windows: [window(2, pid: pid), window(3, pid: 420002)]))
+            for _ in 0..<2 {
+                var presence: [WindowID: WindowPresence] = [2: .absent, 3: .absent]
+                for result in batch.appResults { store.apply(result, presence: &presence) }
+            }
+            #expect(store.snapshot().windows.map(\.id) == [2, 1])
+            #expect(store.diagnosticState().mru.order == [2, 1])
+            #expect(store.snapshot().handles.keys.sorted() == [1])
+        }
+    }
+
+    @Test func deliberateAuxiliaryWindowsDoNotBlockConfirmedRemoval() {
+        let handle = AXUIElementCreateApplication(420001)
+        let app = WindowEnumerator.AppSnapshot(pid: 420001, appName: "QA", appBundleID: nil, isHiddenApp: false)
+        let result = WindowEnumerator().enumerateWindows([
+            .init(handle: handle, role: kAXWindowRole, subrole: kAXFloatingWindowSubrole, id: nil),
+            .init(handle: handle, role: kAXButtonRole, subrole: nil, id: nil)
+        ], of: app)
+        #expect(result.semanticIsComplete)
+        #expect(result.windows.isEmpty)
+    }
+
     @Test func explicitNonStandardLayerFiltersWindowsAndHandlesTogether() {
         let keptHandle = AXUIElementCreateSystemWide()
         let droppedHandle = AXUIElementCreateSystemWide()

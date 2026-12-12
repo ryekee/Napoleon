@@ -280,10 +280,11 @@ final class AXObserverController {
 
         switch error {
         case .success:
-            guard let windows = windowsRef as? [AXUIElement] else { return }
+            guard let windows = WindowEnumerator.validatedElements(windowsRef) else { return }
             for window in windows {
                 registerWindowLevelNotifications(for: window, appState: appState)
-                for child in Self.children(of: window) where Self.role(of: child) == kAXSheetRole {
+                let children = WindowEnumerator.elementsAttribute(window, kAXChildrenAttribute) ?? []
+                for child in children where WindowEnumerator.stringAttribute(child, kAXRoleAttribute) == kAXSheetRole {
                     registerSheetDestruction(for: child, appState: appState)
                 }
             }
@@ -307,26 +308,6 @@ final class AXObserverController {
         default:
             return
         }
-    }
-
-    private static func children(of element: AXUIElement) -> [AXUIElement] {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            element,
-            kAXChildrenAttribute as CFString,
-            &value
-        ) == .success else { return [] }
-        return value as? [AXUIElement] ?? []
-    }
-
-    private static func role(of element: AXUIElement) -> String? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            element,
-            kAXRoleAttribute as CFString,
-            &value
-        ) == .success else { return nil }
-        return value as? String
     }
 
     /// 对单个窗口元素注册全部窗口级通知；用 `registeredWindows` 做去重，避免同一个窗口（比如
@@ -395,7 +376,7 @@ final class AXObserverController {
     fileprivate func handle(notificationName: String, element: AXUIElement, appState: AppObserverState) {
         switch notificationName {
         case kAXWindowCreatedNotification:
-            if Self.role(of: element) == kAXSheetRole {
+            if WindowEnumerator.stringAttribute(element, kAXRoleAttribute) == kAXSheetRole {
                 registerSheetDestruction(for: element, appState: appState)
             } else {
                 registerWindowLevelNotifications(for: element, appState: appState)

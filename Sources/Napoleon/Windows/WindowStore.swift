@@ -453,7 +453,7 @@ final class WindowStore {
             let app = NSRunningApplication(processIdentifier: candidate.pid),
             app.canOwnApplicationWindows,
             let result = enumerator.windowInfo(
-                for: element,
+                for: enumerator.inspect(element),
                 pid: candidate.pid,
                 appName: candidate.appName,
                 appBundleID: candidate.appBundleID,
@@ -462,8 +462,8 @@ final class WindowStore {
             ),
             result.id == candidate.windowID else { continue }
 
-            registry.observeSemanticWindow(result.info)
-            registerHandle(result.element, for: result.id)
+            registry.observeSemanticWindow(result)
+            registerHandle(element, for: result.id)
             Self.logger.notice(
                 "recovered omitted AX window id=\(result.id, privacy: .public) pid=\(candidate.pid, privacy: .public)"
             )
@@ -581,8 +581,9 @@ final class WindowStore {
 
     private func handleWindowCreated(pid: ProcessID, element: AXUIElement) {
         guard let app = NSRunningApplication(processIdentifier: pid), app.canOwnApplicationWindows else { return }
+        let candidate = enumerator.inspect(element)
         if let suppressed = enumerator.suppressedWindow(
-            for: element,
+            for: candidate,
             pid: pid,
             ownerCandidateIDs: registry.allWindows.filter { $0.pid == pid }.map(\.id)
         ) {
@@ -590,14 +591,14 @@ final class WindowStore {
             return
         }
         guard let result = enumerator.windowInfo(
-            for: element,
+            for: candidate,
             pid: pid,
             appName: app.localizedName ?? "",
             appBundleID: app.bundleIdentifier,
             isHiddenApp: app.isHidden
         ) else { return }
-        registry.observeSemanticWindow(result.info)
-        registerHandle(result.element, for: result.id)
+        registry.observeSemanticWindow(result)
+        registerHandle(element, for: result.id)
     }
 
     private func handleWindowDestroyed(element: AXUIElement) {
@@ -684,8 +685,9 @@ final class WindowStore {
             return true
         }
 
+        let candidate = enumerator.inspect(element)
         if let suppressed = enumerator.suppressedWindow(
-            for: element,
+            for: candidate,
             pid: pid,
             ownerCandidateIDs: registry.allWindows.filter { $0.pid == pid }.map(\.id)
         ) {
@@ -699,15 +701,15 @@ final class WindowStore {
             return false
         }
         guard let result = enumerator.windowInfo(
-            for: element,
+            for: candidate,
             pid: pid,
             appName: app.localizedName ?? "",
             appBundleID: app.bundleIdentifier,
             isHiddenApp: app.isHidden
         ) else { return false }
 
-        registry.observeSemanticWindow(result.info)
-        registerHandle(result.element, for: result.id)
+        registry.observeSemanticWindow(result)
+        registerHandle(element, for: result.id)
         reduceFocusChange(to: result.id)
         return true
     }

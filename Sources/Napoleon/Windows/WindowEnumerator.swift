@@ -115,7 +115,9 @@ final class WindowEnumerator: Sendable {
         let suppressionIsComplete: Bool
         let failure: ApplicationFailure?
 
-        var semanticIsComplete: Bool { failure == nil }
+        var hasUnresolvedWindows = false
+
+        var semanticIsComplete: Bool { failure == nil && !hasUnresolvedWindows }
     }
 
     static func merge(
@@ -134,7 +136,8 @@ final class WindowEnumerator: Sendable {
                 handles: result.handles.filter { ids.contains($0.key) },
                 suppressedWindows: result.suppressedWindows,
                 suppressionIsComplete: result.suppressionIsComplete,
-                failure: result.failure
+                failure: result.failure,
+                hasUnresolvedWindows: result.hasUnresolvedWindows
             )
         }
         return EnumerationResult(
@@ -146,7 +149,7 @@ final class WindowEnumerator: Sendable {
 
     /// `NSRunningApplication` 的纯值快照——真正跨子任务边界传入的输入，全是
     /// Sendable 原始类型，不携带 AppKit 对象本身。
-    private struct AppSnapshot: Sendable {
+    struct AppSnapshot: Sendable {
         let pid: ProcessID
         let appName: String
         let appBundleID: String?
@@ -179,7 +182,7 @@ final class WindowEnumerator: Sendable {
 
         var windowsRef: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef)
-        guard error == .success, let axWindows = windowsRef as? [AXUIElement] else {
+        guard error == .success, let axWindows = Self.validatedElements(windowsRef) else {
             return AppEnumerationResult(
                 pid: app.pid,
                 windows: [],
@@ -189,79 +192,100 @@ final class WindowEnumerator: Sendable {
                 failure: ApplicationFailure(
                     pid: app.pid,
                     appName: app.appName,
-                    axErrorRawValue: error.rawValue
+                    axErrorRawValue: (error == .success ? AXError.illegalArgument : error).rawValue
                 )
             )
         }
 
+        return enumerateWindows(axWindows.map(inspect), of: app)
+    }
+
+    /// 同一个 AX 元素的身份只读取一次，供 owner 匹配、过滤、登记共用。
+    struct Element {
+        let handle: AXUIElement
+        let role: String?
+        let subrole: String?
+        let id: WindowID?
+
+        var isUnresolved: Bool {
+            guard let role else { return true }
+            if role == kAXSheetRole { return id == nil }
+            guard role == kAXWindowRole else { return false }
+            guard let subrole else { return true }
+            return (subrole == kAXStandardWindowSubrole || subrole == kAXDialogSubrole) && id == nil
+        }
+    }
+
+    func inspect(_ handle: AXUIElement) -> Element {
+        Element(handle: handle, role: Self.stringAttribute(handle, kAXRoleAttribute),
+                subrole: Self.stringAttribute(handle, kAXSubroleAttribute), id: resolver.windowID(for: handle))
+    }
+
+    func enumerateWindows(_ elements: [Element], of app: AppSnapshot) -> AppEnumerationResult {
         var windows: [WindowInfo] = []
         var handles: [WindowID: AXUIElement] = [:]
         var suppressedWindows: [SuppressedWindow] = []
-        var suppressionIsComplete = true
-        let standardWindowIDs = axWindows.compactMap { element -> WindowID? in
-            guard Self.stringAttribute(element, kAXSubroleAttribute) == kAXStandardWindowSubrole else { return nil }
-            return resolver.windowID(for: element)
+        var unresolved = elements.contains(where: \.isUnresolved)
+        var suppressionIsComplete = !unresolved
+        // 另一扇标准窗口的身份未知时，不能凭剩下的唯一 ID 猜对话框的 owner。
+        let standardWindowIDs = unresolved ? [] : elements.compactMap {
+            $0.role == kAXWindowRole && $0.subrole == kAXStandardWindowSubrole ? $0.id : nil
         }
 
-        for element in axWindows {
-            if let suppressed = suppressedWindow(
-                for: element,
-                pid: app.pid,
-                ownerCandidateIDs: standardWindowIDs
-            ) {
+        for element in elements {
+            guard let id = element.id else { continue }
+            if let suppressed = suppressedWindow(for: element, pid: app.pid, ownerCandidateIDs: standardWindowIDs) {
                 suppressedWindows.append(suppressed)
                 continue
             }
-            if let sheets = attachedSheets(of: element, pid: app.pid) {
+            if element.role == kAXSheetRole {
+                unresolved = true
+                suppressionIsComplete = false
+                continue
+            }
+            guard element.role == kAXWindowRole else { continue }
+            if let sheets = attachedSheets(of: element.handle, ownerID: id, pid: app.pid) {
                 suppressedWindows.append(contentsOf: sheets)
             } else {
                 suppressionIsComplete = false
             }
-            guard let result = windowInfo(
+            guard let window = windowInfo(
                 for: element,
                 pid: app.pid,
                 appName: app.appName,
                 appBundleID: app.appBundleID,
                 isHiddenApp: app.isHiddenApp,
                 windowLayerSnapshot: nil
-            ) else {
-                continue
-            }
-            windows.append(result.info)
-            handles[result.id] = result.element
+            ) else { continue }
+            windows.append(window)
+            handles[id] = element.handle
         }
-
         return AppEnumerationResult(
-            pid: app.pid,
-            windows: windows,
-            handles: handles,
-            suppressedWindows: suppressedWindows,
-            suppressionIsComplete: suppressionIsComplete,
-            failure: nil
+            pid: app.pid, windows: windows, handles: handles, suppressedWindows: suppressedWindows,
+            suppressionIsComplete: suppressionIsComplete, failure: nil, hasUnresolvedWindows: unresolved
         )
     }
 
-    /// Sheet 是父窗口的一部分，不是独立切换目标；Window Server/SCK 却会为它分配单独 ID。
+    /// Sheet 与能唯一定位 owner 的模态框随父窗口切换。
     func suppressedWindow(
-        for element: AXUIElement,
+        for element: Element,
         pid: ProcessID,
-        ownerCandidateIDs: [WindowID] = []
+        ownerCandidateIDs: [WindowID]
     ) -> SuppressedWindow? {
-        if Self.stringAttribute(element, kAXRoleAttribute) == kAXSheetRole,
-           let id = resolver.windowID(for: element),
-           let owner = Self.elementAttribute(element, kAXWindowAttribute),
-           let ownerID = resolver.windowID(for: owner) {
-            return SuppressedWindow(id: id, pid: pid, ownerID: ownerID, element: element)
+        guard let id = element.id else { return nil }
+        if element.role == kAXSheetRole {
+            guard let owner = Self.elementAttribute(element.handle, kAXWindowAttribute),
+                  let ownerID = resolver.windowID(for: owner), id != ownerID else { return nil }
+            return SuppressedWindow(id: id, pid: pid, ownerID: ownerID, element: element.handle)
         }
-
-        guard let id = resolver.windowID(for: element),
+        guard element.role == kAXWindowRole, element.subrole == kAXDialogSubrole,
               let ownerID = Self.modalDialogOwnerID(
-                  subrole: Self.stringAttribute(element, kAXSubroleAttribute),
-                  isModal: Self.boolAttribute(element, kAXModalAttribute) ?? false,
+                  subrole: element.subrole,
+                  isModal: Self.boolAttribute(element.handle, kAXModalAttribute) ?? false,
                   ownerCandidateIDs: ownerCandidateIDs
               )
         else { return nil }
-        return SuppressedWindow(id: id, pid: pid, ownerID: ownerID, element: element)
+        return SuppressedWindow(id: id, pid: pid, ownerID: ownerID, element: element.handle)
     }
 
     static func modalDialogOwnerID(
@@ -275,41 +299,31 @@ final class WindowEnumerator: Sendable {
         return candidates.first
     }
 
-    private func attachedSheets(of window: AXUIElement, pid: ProcessID) -> [SuppressedWindow]? {
+    private func attachedSheets(of window: AXUIElement, ownerID: WindowID, pid: ProcessID) -> [SuppressedWindow]? {
         guard let children = Self.elementsAttribute(window, kAXChildrenAttribute) else { return nil }
         var sheets: [SuppressedWindow] = []
         for child in children {
             guard let role = Self.stringAttribute(child, kAXRoleAttribute) else { return nil }
             guard role == kAXSheetRole else { continue }
-            guard let id = resolver.windowID(for: child),
-                  let ownerID = resolver.windowID(for: window)
-            else { return nil }
+            guard let id = resolver.windowID(for: child), id != ownerID else { return nil }
             sheets.append(SuppressedWindow(id: id, pid: pid, ownerID: ownerID, element: child))
         }
         return sheets
     }
 
-    /// 单个窗口 AXUIElement → `WindowInfo` + 句柄。任一必要条件不满足（subrole 不对、
-    /// 判定为垃圾窗口、拿不到 WindowID）都返回 nil，调用方直接跳过该窗口。
-    ///
-    /// 公开给 Task 12b `WindowStore` 复用——收到 `kAXWindowCreatedNotification` 时用
-    /// 同一套 AX 读取/过滤逻辑为新窗口构造 `WindowInfo`，跟 `enumerateAll` 内部
-    /// （`enumerateWindows(of:)`）走的是完全同一个方法，不重复实现一份。返回的
-    /// `element` 就是入参本身，随手带出来方便调用方直接存句柄映射，不用另外持有。
+    /// 枚举、新建通知和精确恢复共用同一套语义过滤。
     func windowInfo(
-        for element: AXUIElement,
+        for candidate: Element,
         pid: ProcessID,
         appName: String,
         appBundleID: String?,
         isHiddenApp: Bool,
         windowLayerSnapshot: WindowLayerSnapshot? = WindowLayerFilter.currentSnapshot()
-    ) -> (info: WindowInfo, id: WindowID, element: AXUIElement)? {
-        // subrole 过滤：只收标准窗口 + 对话框，其余（面板、气泡、装饰窗等）跳过。
-        let subrole = Self.stringAttribute(element, kAXSubroleAttribute)
-        guard subrole == kAXStandardWindowSubrole || subrole == kAXDialogSubrole else {
-            return nil
-        }
-
+    ) -> WindowInfo? {
+        guard candidate.role == kAXWindowRole, let windowID = candidate.id,
+              let subrole = candidate.subrole,
+              subrole == kAXStandardWindowSubrole || subrole == kAXDialogSubrole else { return nil }
+        let element = candidate.handle
         let axTitle = Self.stringAttribute(element, kAXTitleAttribute)
         let axMinimized = Self.boolAttribute(element, kAXMinimizedAttribute)
         // Some apps expose an empty decorative surface as a layer-0 AXDialog.
@@ -333,17 +347,6 @@ final class WindowEnumerator: Sendable {
             return nil
         }
 
-        // 身份无法核实时跳过，记录诊断信息，窗口标题保持私密。
-        guard let windowID = resolver.windowID(for: element) else {
-            let subrole = Self.stringAttribute(element, kAXSubroleAttribute) ?? "<nil>"
-            Self.logger.info("""
-            dropping window: resolver.windowID(for:) returned nil \
-            pid=\(pid, privacy: .public) subrole=\(subrole, privacy: .public) \
-            title=\(title, privacy: .private)
-            """)
-            return nil
-        }
-
         // fail-open：只有窗口服务器明确把同一 ID+PID 标成非标准 layer 时才排除。快照漏项或
         // 身份冲突都由更强的 AX 语义证据胜出，避免一次弱来源残缺把真实窗口误删。
         if let windowLayerSnapshot,
@@ -357,7 +360,7 @@ final class WindowEnumerator: Sendable {
         let pinyinAppName: String? = pinyinEnabled ? PinyinTransformer.pinyin(for: appName) : nil
         let pinyinTitle: String? = pinyinEnabled ? PinyinTransformer.pinyin(for: title) : nil
 
-        let info = WindowInfo(
+        return WindowInfo(
             id: windowID,
             pid: pid,
             appName: appName,
@@ -369,7 +372,6 @@ final class WindowEnumerator: Sendable {
             pinyinAppName: pinyinAppName,
             pinyinTitle: pinyinTitle
         )
-        return (info, windowID, element)
     }
 
     static func isEmptyAuxiliaryDialog(
@@ -387,7 +389,7 @@ final class WindowEnumerator: Sendable {
 
     // MARK: - AX attribute helpers
 
-    private static func stringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
+    static func stringAttribute(_ element: AXUIElement, _ attribute: String) -> String? {
         var value: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         guard error == .success else { return nil }
@@ -401,11 +403,18 @@ final class WindowEnumerator: Sendable {
         return value as? Bool
     }
 
-    private static func elementsAttribute(_ element: AXUIElement, _ attribute: String) -> [AXUIElement]? {
+    /// Swift 的 CF 数组桥接只检查容器，非 AX 对象也能通过 as? [AXUIElement]。
+    static func validatedElements(_ value: CFTypeRef?) -> [AXUIElement]? {
+        guard let elements = value as? [AnyObject],
+              elements.allSatisfy({ CFGetTypeID($0) == AXUIElementGetTypeID() }) else { return nil }
+        return elements as? [AXUIElement]
+    }
+
+    static func elementsAttribute(_ element: AXUIElement, _ attribute: String) -> [AXUIElement]? {
         var value: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         guard error == .success else { return nil }
-        return value as? [AXUIElement]
+        return validatedElements(value)
     }
 
     private static func elementAttribute(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
