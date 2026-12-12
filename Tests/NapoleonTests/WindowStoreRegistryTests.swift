@@ -1,5 +1,6 @@
 import NapoleonCore
 import CoreGraphics
+import ApplicationServices
 import Testing
 @testable import Napoleon
 
@@ -211,6 +212,120 @@ import Testing
         #expect(query(2) == [])
         #expect(query(3) == nil)
         #expect(calls == [1: 1, 2: 1, 3: 1])
+    }
+
+    @Test func staleAuditCannotOverwriteNewerFieldsOrRejectUnrelatedChanges() throws {
+        let pid: ProcessID = 420001
+        let a = window(1, pid: pid), b = window(2, pid: pid)
+        let store = WindowStore(initialState: .init(windows: [a, b]))
+        try #require(store.beginAudit())
+        store.recordTitle(1, title: "购物清单")
+        store.recordMinimized(2, isMinimized: true)
+        var oldTitle = a, freshTitle = b
+        oldTitle.isMinimized = true
+        freshTitle.title = "New title"
+        let result = WindowEnumerator.AppEnumerationResult(pid: pid, windows: [oldTitle, freshTitle],
+            handles: [:], suppressedWindows: [], suppressionIsComplete: true, failure: nil)
+        var presence: [WindowID: WindowPresence] = [:]
+        store.apply(result, presence: &presence)
+        store.applySurfaceMetadata(layerSnapshot: .init(switchableWindows: [2: pid], onScreenWindowIDs: [2]),
+            screenWindows: [], presence: presence, capturedMembershipEpochs: [:],
+            restrictToPreviousDesktop: false, membership: { _ in nil })
+        store.finishAudit()
+        let windows = store.snapshot().windows
+        #expect(windows[0].title == "购物清单")
+        #expect(windows[0].pinyinTitle?.contains("gouwu") == true)
+        #expect(windows[0].isMinimized)
+        #expect(windows[1].title == "New title")
+        #expect(windows[1].isMinimized)
+
+        try #require(store.beginAudit())
+        store.apply(result, presence: &presence)
+        store.finishAudit()
+        #expect(store.snapshot().windows == [oldTitle, freshTitle])
+    }
+
+    @Test func recentFocusAndTitleSurviveEarlierNegativeProbesWithoutChangingMRU() throws {
+        let pid: ProcessID = 420001
+        let store = WindowStore(initialState: .init(windows: [window(1, pid: pid), window(2, pid: pid),
+                                                              window(3, pid: pid)]))
+        try #require(store.beginAudit())
+        store.recordTitle(1, title: "Changed")
+        store.recordCommittedFocus(2)
+        var presence: [WindowID: WindowPresence] = [1: .absent, 2: .absent, 3: .absent]
+        store.apply(.init(pid: pid, windows: [], handles: [:], suppressedWindows: [],
+                          suppressionIsComplete: true, failure: nil), presence: &presence)
+        store.applySurfaceMetadata(layerSnapshot: nil, screenWindows: [], presence: presence,
+            capturedMembershipEpochs: [:], restrictToPreviousDesktop: false, membership: { _ in (false, false, false) })
+        store.finishAudit()
+        #expect(store.snapshot().windows.map(\.id) == [2, 1])
+        #expect(store.snapshot().windows.first?.isOnCurrentSpace == true)
+        #expect(store.diagnosticState().mru.order == [2, 1, 3])
+    }
+
+    @Test func recentAppHideSurvivesStaleOnScreenAndAppliesToNewTargets() throws {
+        let pid: ProcessID = 420001
+        let store = WindowStore(initialState: .init(windows: [window(1, pid: pid)]))
+        try #require(store.beginAudit())
+        store.recordHidden(pid: pid, isHidden: true)
+        store.reduceFocusChange(to: 1)
+        #expect(store.snapshot().windows.first?.isHiddenApp == true)
+        var presence: [WindowID: WindowPresence] = [:]
+        store.apply(.init(pid: pid, windows: [window(1, pid: pid), window(2, pid: pid)], handles: [:],
+                          suppressedWindows: [], suppressionIsComplete: true, failure: nil), presence: &presence)
+        store.applySurfaceMetadata(layerSnapshot: .init(switchableWindows: [1: pid], onScreenWindowIDs: [1]),
+            screenWindows: [], presence: presence, capturedMembershipEpochs: [:],
+            restrictToPreviousDesktop: false, membership: { _ in nil })
+        store.finishAudit()
+        #expect(store.snapshot().windows.map(\.isHiddenApp) == [true, true])
+    }
+
+    @Test func preciseFocusReplacesTheHandleEvenWhenAnOldAuditArrivesLast() throws {
+        let pid: ProcessID = 420001
+        let w = window(1, pid: pid)
+        let store = WindowStore(initialState: .init(windows: [w]))
+        let old = AXUIElementCreateApplication(pid)
+        let fresh = AXUIElementCreateSystemWide()
+        let result = WindowEnumerator.AppEnumerationResult(pid: pid, windows: [w], handles: [1: old],
+            suppressedWindows: [], suppressionIsComplete: true, failure: nil)
+        var presence: [WindowID: WindowPresence] = [:]
+        try #require(store.beginAudit())
+        store.reduceFocusChange(to: 1, verifiedElement: fresh)
+        store.apply(result, presence: &presence)
+        store.finishAudit()
+        let retained = try #require(store.snapshot().handles[1])
+        #expect(CFEqual(retained, fresh))
+        #expect(!CFEqual(retained, old))
+        #expect(store.diagnosticState().mru.order == [1])
+    }
+
+    @Test func unresolvableFocusDoesNotInvalidateUnrelatedMetadata() {
+        let pid: ProcessID = 420001
+        let store = WindowStore(initialState: .init(windows: [window(1, pid: pid)]))
+        #expect(!store.acceptFocusedElement(AXUIElementCreateApplication(pid), pid: pid))
+        store.applySurfaceMetadata(layerSnapshot: nil, screenWindows: [], presence: [:],
+            capturedMembershipEpochs: [:], restrictToPreviousDesktop: false, membership: { _ in (false, false, false) })
+        #expect(store.snapshot().windows.first?.isOnCurrentSpace == false)
+    }
+
+    @Test func repeatedEventsProtectOnlyTheLastValueInThisAudit() throws {
+        let pid: ProcessID = 420001
+        let w = window(1, pid: pid)
+        let store = WindowStore(initialState: .init(windows: [w]))
+        try #require(store.beginAudit())
+        for i in 0..<1_000 {
+            store.recordTitle(1, title: "Change \(i)")
+            store.recordMinimized(1, isMinimized: i.isMultiple(of: 2))
+        }
+        var stale = w
+        stale.isMinimized = true
+        var presence: [WindowID: WindowPresence] = [1: .absent]
+        store.apply(.init(pid: pid, windows: [stale], handles: [:], suppressedWindows: [],
+                          suppressionIsComplete: true, failure: nil), presence: &presence)
+        store.finishAudit()
+        #expect(store.snapshot().windows.first?.title == "Change 999")
+        #expect(store.snapshot().windows.first?.isMinimized == false)
+        #expect(store.diagnosticState().mru.order == [1])
     }
 
     private func window(

@@ -8,8 +8,7 @@ import os
 /// 事件驱动的 Canonical Target Registry。
 ///
 /// AX 是唯一能创建切换目标的语义来源；Window Server、ScreenCaptureKit 与 CGS 只为已知
-/// 身份提供存在性和展示元数据。审计按 App 独立落地，任何审计飞行期间收到事件的 App 都丢弃
-/// 自己那份过期结果并重跑，不再用全量快照覆盖热态。
+/// 身份提供展示元数据。创建和销毁使对应 App 的旧枚举失效，标题等变化只保护相关字段。
 @MainActor
 final class WindowStore {
     private nonisolated static let logger = Logger(
@@ -56,7 +55,15 @@ final class WindowStore {
     private var membershipEpochs: [ProcessID: UInt64] = [:]
     private var pendingAudit: DispatchWorkItem?
     private var healthAuditTimer: Timer?
-    private var auditInFlight = false
+    /// 非 nil 表示正有一轮审计。只记录等待系统返回期间变化的字段，值仍以 registry 为准。
+    private struct AuditChanges {
+        var titles: Set<WindowID> = []
+        var minimized: Set<WindowID> = []
+        var focused: Set<WindowID> = []
+        var refreshedHandles: Set<WindowID> = []
+        var hidden: Bool?
+    }
+    private var auditChanges: [ProcessID: AuditChanges]?
     private var auditQueued = false
     private var isStarted = false
 
@@ -258,21 +265,26 @@ final class WindowStore {
         )
     }
 
-    private func auditNow() async {
-        guard isStarted else { return }
-        guard !auditInFlight else {
+    func beginAudit() -> Bool {
+        guard auditChanges == nil else {
             auditQueued = true
-            return
+            return false
         }
+        auditChanges = [:]
+        return true
+    }
 
-        auditInFlight = true
-        defer {
-            auditInFlight = false
-            if auditQueued, isStarted {
-                auditQueued = false
-                Task { @MainActor [weak self] in await self?.auditNow() }
-            }
+    func finishAudit() {
+        auditChanges = nil
+        if auditQueued, isStarted {
+            auditQueued = false
+            Task { @MainActor [weak self] in await self?.auditNow() }
         }
+    }
+
+    private func auditNow() async {
+        guard isStarted, beginAudit() else { return }
+        defer { finishAudit() }
 
         let capturedEnvironmentEpoch = environmentEpoch
         let capturedMembershipEpochs = membershipEpochs
@@ -370,9 +382,25 @@ final class WindowStore {
             registerSuppressed(suppressed)
         }
 
-        let isHidden = NSRunningApplication(processIdentifier: result.pid)?.isHidden
+        let changes = auditChanges?[result.pid]
+        if let changes {
+            // 事件晚于探测起点，该窗口这轮不能贡献负面证据。
+            for id in changes.titles.union(changes.minimized).union(changes.focused) where presence[id] == .absent {
+                presence.removeValue(forKey: id)
+            }
+        }
+        let isHidden = changes?.hidden ?? NSRunningApplication(processIdentifier: result.pid)?.isHidden
         let windows = result.windows.map { window in
             var window = window
+            if let changes, let current = registry.window(window.id), current.pid == result.pid {
+                if changes.titles.contains(window.id) {
+                    window.title = current.title
+                    window.pinyinTitle = current.pinyinTitle
+                }
+                if changes.minimized.contains(window.id) || changes.focused.contains(window.id) {
+                    window.isMinimized = current.isMinimized
+                }
+            }
             if let isHidden { window.isHiddenApp = isHidden }
             window.isOnCurrentSpace = true
             return window
@@ -390,7 +418,8 @@ final class WindowStore {
         for window in windows {
             // 旧句柄或旧进程的探测不能阻止本轮 AX 新确认的窗口获取展示信息。
             if presence[window.id] == .absent { presence.removeValue(forKey: window.id) }
-            guard let element = result.handles[window.id] else { continue }
+            guard changes?.refreshedHandles.contains(window.id) != true,
+                  let element = result.handles[window.id] else { continue }
             registerHandle(element, for: window.id)
         }
     }
@@ -419,9 +448,12 @@ final class WindowStore {
             let location = membership(id)
             let onScreen = onScreenIDs.contains(id) || (layerSnapshot?.switchableWindows[id] == pid
                 && layerSnapshot?.onScreenWindowIDs.contains(id) == true)
+            let changes = auditChanges?[pid]
+            let canRepairVisibility = changes?.minimized.contains(id) != true && changes?.hidden != true
             registry.observeSurface(
-                windowID: id, pid: pid, isOnScreen: onScreen,
-                isOnCurrentSpace: location?.current, isFullscreen: location?.fullscreen
+                windowID: id, pid: pid, isOnScreen: onScreen && canRepairVisibility,
+                isOnCurrentSpace: changes?.focused.contains(id) == true ? true : location?.current,
+                isFullscreen: location?.fullscreen
             )
             if location?.onPreviousDesktop != false { allowed?.insert(id) }
         }
@@ -562,21 +594,35 @@ final class WindowStore {
 
         case .minimizedChanged(let pid, let element, let isMinimized):
             guard let id = canonicalWindowID(for: element, pid: pid) else { return }
-            registry.updateMinimized(id, isMinimized: isMinimized)
+            recordMinimized(id, isMinimized: isMinimized)
 
         case .titleChanged(let pid, let element):
             guard let id = canonicalWindowID(for: element, pid: pid) else { return }
-            let title = Self.readTitle(element)
-            let pinyin = enumerator.pinyinEnabled ? PinyinTransformer.pinyin(for: title) : nil
-            registry.updateTitle(id, title: title, pinyin: pinyin)
+            guard let title = WindowEnumerator.stringAttribute(element, kAXTitleAttribute) else { return }
+            recordTitle(id, title: title)
 
         case .focusedWindowChanged(let pid, let element):
             guard let element else { return }
-            if canonicalWindowID(for: element, pid: pid) == nil {
-                advanceMembership(pid)
-            }
             _ = acceptFocusedElement(element, pid: pid)
         }
+    }
+
+    func recordTitle(_ id: WindowID, title: String) {
+        guard let pid = registry.window(id)?.pid else { return }
+        auditChanges?[pid, default: .init()].titles.insert(id)
+        let pinyin = enumerator.pinyinEnabled ? PinyinTransformer.pinyin(for: title) : nil
+        registry.updateTitle(id, title: title, pinyin: pinyin)
+    }
+
+    func recordMinimized(_ id: WindowID, isMinimized: Bool) {
+        guard let pid = registry.window(id)?.pid else { return }
+        auditChanges?[pid, default: .init()].minimized.insert(id)
+        registry.updateMinimized(id, isMinimized: isMinimized)
+    }
+
+    func recordHidden(pid: ProcessID, isHidden: Bool) {
+        auditChanges?[pid, default: .init()].hidden = isHidden
+        registry.updateAppHidden(pid: pid, isHidden: isHidden)
     }
 
     private func handleWindowCreated(pid: ProcessID, element: AXUIElement) {
@@ -616,13 +662,21 @@ final class WindowStore {
         onWindowListChange?()
     }
 
-    private func reduceFocusChange(to id: WindowID) {
+    func reduceFocusChange(to id: WindowID, verifiedElement: AXUIElement? = nil) {
+        guard let pid = registry.window(id)?.pid else { return }
+        if let verifiedElement {
+            registerHandle(verifiedElement, for: id)
+            auditChanges?[pid, default: .init()].refreshedHandles.insert(id)
+        }
+        // 隐藏后的 App 内部焦点通知不能代替取消隐藏通知。
+        guard auditChanges?[pid]?.hidden != true else { return }
         if let previous = lastFocusedID,
            previous != id,
            registry.window(previous) != nil {
             thumbnails?.schedulePrewarm(previous)
         }
         lastFocusedID = id
+        auditChanges?[pid, default: .init()].focused.insert(id)
         registry.recordFocus(id)
     }
 
@@ -653,7 +707,7 @@ final class WindowStore {
             return
         }
         guard let pid = app.windowOwnerPID else { return }
-        registry.updateAppHidden(pid: pid, isHidden: isHidden)
+        recordHidden(pid: pid, isHidden: isHidden)
     }
 
     private func repairFocusedWindow(pid: ProcessID, app: NSRunningApplication? = nil) -> Bool {
@@ -672,16 +726,13 @@ final class WindowStore {
         return acceptFocusedElement(element, pid: pid, app: app)
     }
 
-    private func acceptFocusedElement(
+    func acceptFocusedElement(
         _ element: AXUIElement,
         pid: ProcessID,
         app suppliedApp: NSRunningApplication? = nil
     ) -> Bool {
         if let id = canonicalWindowID(for: element, pid: pid) {
-            if resolver.windowID(for: element) == id {
-                registerHandle(element, for: id)
-            }
-            reduceFocusChange(to: id)
+            reduceFocusChange(to: id, verifiedElement: resolver.windowID(for: element) == id ? element : nil)
             return true
         }
 
@@ -691,6 +742,7 @@ final class WindowStore {
             pid: pid,
             ownerCandidateIDs: registry.allWindows.filter { $0.pid == pid }.map(\.id)
         ) {
+            advanceMembership(pid)
             registerSuppressed(suppressed)
             guard registry.contains(suppressed.ownerID, pid: pid) else { return false }
             reduceFocusChange(to: suppressed.ownerID)
@@ -708,9 +760,9 @@ final class WindowStore {
             isHiddenApp: app.isHidden
         ) else { return false }
 
+        advanceMembership(pid)
         registry.observeSemanticWindow(result)
-        registerHandle(element, for: result.id)
-        reduceFocusChange(to: result.id)
+        reduceFocusChange(to: result.id, verifiedElement: element)
         return true
     }
 
@@ -796,15 +848,5 @@ final class WindowStore {
         currentPID: UInt64
     ) -> Bool {
         capturedEnvironment == currentEnvironment && capturedPID == currentPID
-    }
-
-    private static func readTitle(_ element: AXUIElement) -> String {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            element,
-            kAXTitleAttribute as CFString,
-            &value
-        ) == .success else { return "" }
-        return value as? String ?? ""
     }
 }
