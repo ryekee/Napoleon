@@ -36,20 +36,8 @@ final class SpaceClassifier {
 
     private static let spacesForWindowsMask: UInt32 = 0x7
 
-    /// `refresh()` 建好的「全屏 Space id」集合（`id64`/`ManagedSpaceID`）。`refresh()` 从未
-    /// 成功调用过，或私有符号缺失时保持为空集合，`fullscreenStatus` 因此返回 nil。
     private var fullscreenSpaceIDs: Set<Int> = []
-
-    /// `refresh()` 时全部 display 上**所有** Space 的 id 集合（桌面 + 全屏都算）。供
-    /// `escapeAwareAdditions` 的精确兜底判「逃生锚点 `lastDesktopSpaceIDs` 是否还存在于当前拓扑
-    /// 里」——锚点与它不相交 = 锚点指向的桌面已被删（fable 审查第 3 轮 Minor #1）。私有符号
-    /// 缺失/查询失败时为空集。
     private(set) var allSpaceIDs: Set<Int> = []
-
-    /// 逐窗口 Space 查询（`CGSCopySpacesForWindows`）的私有符号是否可用。`escapeAwareAdditions`
-    /// 用它区分「收窄机制坏了（符号缺失，`isOnAnySpace` 恒 false）」与「机制正常但出发桌面真的
-    /// 空了」——前者才 fail-open 泛洪，后者只显全屏 App（fable 审查第 3 轮 Minor #1）。
-    var canQueryWindowSpaces: Bool { Self.copySpacesForWindowsFn != nil }
 
     /// 全屏逃生：用户此刻所在的 Space（任一 display 的 `Current Space`）是不是全屏（`type==4`）。
     /// `refresh()` 每次审计时重算；私有符号缺失/CGS 查询失败时保留上一次成功值，避免一次瞬态
@@ -58,15 +46,7 @@ final class SpaceClassifier {
     /// 多显示窗口（只会让列表更全、绝不漏显该显的窗口），是可接受的 v1 取舍。
     private(set) var currentSpaceIsFullscreen: Bool = false
 
-    /// 全屏逃生：`refresh()` 时**每个 display** 各自当前 Space 的 id 集合（`id64`/`ManagedSpaceID`）。
-    /// `WindowStore` 在「不在全屏」（`currentSpaceIsFullscreen == false`，即没有任何 display 在
-    /// 全屏、每个 display 的当前 Space 都是桌面）时把它整份记成 `lastDesktopSpaceIDs`，之后进
-    /// 全屏用它 + `isOnAnySpace(_:of:)` 把逃生列表收窄到「刚离开的那些桌面」的窗口。
-    ///
-    /// **为什么是集合而不是单个 id**：双显示器下用户可能在**副屏**进全屏，此时「首个 display」
-    /// 的当前 Space 并不是用户刚离开的那个桌面——记单个 id 会把副屏桌面的窗口整片漏掉（fable
-    /// 审查第 2 轮 #1）。记下所有 display 的当前桌面 Space，逃生时任一命中即保留，副屏/主屏
-    /// 都能回。私有符号缺失/查询失败时为空集。
+    /// 各显示器正在显示的桌面和全屏 Space。全部是普通桌面时才记录为逃生锚点。
     private(set) var currentSpaceIDs: Set<Int> = []
 
     init() {}
@@ -89,41 +69,43 @@ final class SpaceClassifier {
             return false
         }
 
+        return refresh(from: displays)
+    }
+
+    /// 过渡状态或缺少一块显示器的数据时，不能据此排除另一块屏上的窗口。
+    @discardableResult
+    func refresh(from displays: [[String: Any]]) -> Bool {
         var fullscreenIDs = Set<Int>()
         var allIDs = Set<Int>()
-        var currentFullscreen = false
-        var currentDesktopIDs = Set<Int>()
+        var currentIDs = Set<Int>()
+        func identifier(_ space: [String: Any]) -> Int? {
+            (space["id64"] as? Int) ?? (space["ManagedSpaceID"] as? Int)
+        }
+        guard !displays.isEmpty else { return false }
         for display in displays {
-            let spaces = (display["Spaces"] as? [[String: Any]]) ?? []
+            guard let spaces = display["Spaces"] as? [[String: Any]],
+                  let current = display["Current Space"] as? [String: Any],
+                  let currentID = identifier(current),
+                  let type = current["type"] as? Int, type == 0 || type == 4,
+                  spaces.contains(where: { identifier($0) == currentID && $0["type"] as? Int == type })
+            else { return false }
+            currentIDs.insert(currentID)
             for space in spaces {
-                let sid = (space["id64"] as? Int) ?? (space["ManagedSpaceID"] as? Int)
-                if let sid { allIDs.insert(sid) }
-                if (space["type"] as? Int) == 4, let sid { fullscreenIDs.insert(sid) }
-            }
-            // 全屏逃生：这个 display 当前正显示的 Space。跟 spike 一致读 `Current Space` 的
-            // `type`（0=桌面 / 4=全屏）：type==4 → 置 `currentFullscreen`；type==0 → 收进逃生锚点
-            // 候选 `currentDesktopIDs`（供 `WindowStore` 记锚点——双显示器副屏进全屏必须记全每个
-            // display 的桌面，否则漏掉副屏桌面窗口）。其它过渡态 type 两者都不做（fable 审查第 3
-            // 轮 Minor #2：避免过渡态 id 混进锚点集合）。
-            let current = display["Current Space"] as? [String: Any]
-            let currentType = current?["type"] as? Int
-            if currentType == 4 {
-                currentFullscreen = true
-            } else if currentType == 0,
-                      let sid = (current?["id64"] as? Int) ?? (current?["ManagedSpaceID"] as? Int) {
-                currentDesktopIDs.insert(sid)
+                guard let id = identifier(space), let type = space["type"] as? Int else { return false }
+                allIDs.insert(id)
+                if type == 4 { fullscreenIDs.insert(id) }
             }
         }
         fullscreenSpaceIDs = fullscreenIDs
         allSpaceIDs = allIDs
-        currentSpaceIsFullscreen = currentFullscreen
-        currentSpaceIDs = currentDesktopIDs
+        currentSpaceIsFullscreen = !currentIDs.isDisjoint(with: fullscreenIDs)
+        currentSpaceIDs = currentIDs
         return true
     }
 
     /// 查 `windowID` 所在的全部 Space id（`CGSCopySpacesForWindows`）。私有符号缺失/查询失败
     /// 返回 `nil`，调用方不得据此产生负面结论。
-    private func spaceIDs(for windowID: WindowID) -> [Int]? {
+    func spaceIDs(for windowID: WindowID) -> [Int]? {
         guard
             let mainConnectionFn = Self.mainConnectionFn,
             let copySpacesForWindowsFn = Self.copySpacesForWindowsFn
@@ -135,24 +117,23 @@ final class SpaceClassifier {
         return copySpacesForWindowsFn(cid, Self.spacesForWindowsMask, windowIDs)?.takeRetainedValue() as? [Int]
     }
 
-    /// 保留“私有查询失败”的 nil，避免弱来源把旧的 true 错盖成 false。
-    func fullscreenStatus(_ windowID: WindowID) -> Bool? {
-        guard !allSpaceIDs.isEmpty, let spaces = spaceIDs(for: windowID) else { return nil }
-        return spaces.contains { fullscreenSpaceIDs.contains($0) }
+    typealias Membership = (current: Bool, fullscreen: Bool, onPreviousDesktop: Bool)
+
+    /// 同轮的漏项恢复和桌面投影共用一次 IPC。也记住空集合和失败，下一轮重新读取。
+    static func queryForAudit(_ read: @escaping (WindowID) -> [Int]?) -> (WindowID) -> [Int]? {
+        var results: [WindowID: [Int]?] = [:]
+        return { id in
+            if let result = results[id] { return result }
+            let result = read(id)
+            results.updateValue(result, forKey: id)
+            return result
+        }
     }
 
-    /// ScreenCaptureKit 也会返回未选中的原生标签页；这类窗口没有所属 Space。
-    /// `nil` 表示私有查询不可用，调用方应 fail-open，避免误删真实窗口。
-    func isAssignedToSpace(_ windowID: WindowID) -> Bool? {
-        spaceIDs(for: windowID).map { !$0.isEmpty }
-    }
-
-    /// 全屏逃生：`windowID` 是否位于给定集合里的**任一** Space（把全屏浮层里的桌面窗口收窄到
-    /// 用户逃生要回去的那些桌面 `lastDesktopSpaceIDs`）。私有符号缺失/查询失败一律 `false`——
-    /// 宁可少显一扇也不误显别的桌面的窗口；调用方 `escapeAwareAdditions` 对「整片查询失效导致
-    /// 逃生列表为空」另有兜底（见那里的 fallback），所以这里的保守失败不会把用户困住。
-    func isOnAnySpace(_ windowID: WindowID, of anchors: Set<Int>) -> Bool {
-        guard let windowSpaces = spaceIDs(for: windowID) else { return false }
-        return windowSpaces.contains { anchors.contains($0) }
+    func membership(spaceIDs: [Int]?, previousDesktops: Set<Int>) -> Membership? {
+        guard let spaceIDs, !spaceIDs.isEmpty, spaceIDs.allSatisfy(allSpaceIDs.contains) else { return nil }
+        return (!currentSpaceIDs.isDisjoint(with: spaceIDs),
+                !fullscreenSpaceIDs.isDisjoint(with: spaceIDs),
+                !previousDesktops.isDisjoint(with: spaceIDs))
     }
 }

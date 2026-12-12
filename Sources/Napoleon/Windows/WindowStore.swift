@@ -149,10 +149,8 @@ final class WindowStore {
     /// 热键路径只读取内存快照；不枚举、不对账、不修剪，也不改变 MRU。
     func snapshot(order: MRUTracker? = nil) -> (windows: [WindowInfo], handles: [WindowID: AXUIElement], currentSpaceIsFullscreen: Bool) {
         var windows = order.map { $0.ordered(registry.state.windows) } ?? registry.windowsInFocusOrder
-        if currentSpaceIsFullscreen,
-           !includesOtherSpaces(),
-           let allowed = fullscreenEscapeWindowIDs {
-            windows.removeAll { !allowed.contains($0.id) }
+        if !includesOtherSpaces(), let allowed = fullscreenEscapeWindowIDs {
+            windows.removeAll { !$0.isOnCurrentSpace && !$0.isFullscreen && !allowed.contains($0.id) }
         }
         return (windows, handles, currentSpaceIsFullscreen)
     }
@@ -305,14 +303,15 @@ final class WindowStore {
             thumbnails?.setShareableContent(content)
         }
         let screenWindows = content.map(screenLister.windows(from:)) ?? []
-        if spaceClassifier.refresh() {
+        let hasTopology = spaceClassifier.refresh()
+        if hasTopology {
             currentSpaceIsFullscreen = spaceClassifier.currentSpaceIsFullscreen
             if !currentSpaceIsFullscreen, !spaceClassifier.currentSpaceIDs.isEmpty {
                 lastDesktopSpaceIDs = spaceClassifier.currentSpaceIDs
             }
         }
 
-        let existingWindows = WindowLayerSnapshot.existingWindows(
+        var presence = WindowLayerSnapshot.presence(
             layerSnapshot: axResult.windowLayerSnapshot,
             knownWindows: knownWindows,
             liveness: liveness
@@ -328,37 +327,30 @@ final class WindowStore {
                 continue
             }
             observer.registerApp(pid: result.pid)
-            apply(result, existingWindows: existingWindows)
+            apply(result, presence: &presence)
         }
 
-        let enumeratedPIDs = Set(axResult.appResults.map(\.pid))
-        for pid in Set(knownWindows.values).subtracting(enumeratedPIDs) {
-            guard capturedMembershipEpochs[pid, default: 0] == membershipEpochs[pid, default: 0] else {
-                auditQueued = true
-                continue
-            }
-            registry.applySemanticAudit(
-                pid: pid,
-                windows: [],
-                isComplete: true,
-                existingWindows: existingWindows
-            )
-        }
-
+        // 没有该 App 的枚举结果不等于它交回了一份完整的空列表。进程退出另有确证路径。
+        let spaceIDs = SpaceClassifier.queryForAudit(spaceClassifier.spaceIDs)
         recoverStrongSurfaceTargets(
             screenWindows: screenWindows,
-            layerSnapshot: axResult.windowLayerSnapshot
-        )
-
-        applyWeakSurfaceMetadata(
             layerSnapshot: axResult.windowLayerSnapshot,
-            existingWindows: existingWindows,
+            capturedMembershipEpochs: capturedMembershipEpochs,
+            spaceIDs: spaceIDs
+        )
+        applySurfaceMetadata(
+            layerSnapshot: axResult.windowLayerSnapshot,
             screenWindows: screenWindows,
-            capturedMembershipEpochs: capturedMembershipEpochs
+            presence: presence,
+            capturedMembershipEpochs: capturedMembershipEpochs,
+            restrictToPreviousDesktop: hasTopology && currentSpaceIsFullscreen && !includesOtherSpaces()
+                && !lastDesktopSpaceIDs.isDisjoint(with: spaceClassifier.allSpaceIDs),
+            membership: { id in
+                hasTopology ? spaceClassifier.membership(spaceIDs: spaceIDs(id), previousDesktops: lastDesktopSpaceIDs) : nil
+            }
         )
         pruneTerminatedTargets()
         trimMappingsToRegistry()
-        rebuildFullscreenEscapeProjection()
 
         if let frontmost = NSWorkspace.shared.frontmostApplication, frontmost.canOwnApplicationWindows,
            let pid = frontmost.windowOwnerPID {
@@ -367,9 +359,9 @@ final class WindowStore {
         onWindowListChange?()
     }
 
-    private func apply(
+    func apply(
         _ result: WindowEnumerator.AppEnumerationResult,
-        existingWindows: [WindowID: ProcessID]?
+        presence: inout [WindowID: WindowPresence]
     ) {
         if result.suppressionIsComplete {
             removeSuppressedWindows(pid: result.pid)
@@ -389,56 +381,70 @@ final class WindowStore {
             pid: result.pid,
             windows: windows,
             isComplete: result.semanticIsComplete,
-            existingWindows: existingWindows
+            presence: presence
         )
         if let isHidden {
             registry.updateAppHidden(pid: result.pid, isHidden: isHidden)
         }
 
         for window in windows {
+            // 旧句柄或旧进程的探测不能阻止本轮 AX 新确认的窗口获取展示信息。
+            if presence[window.id] == .absent { presence.removeValue(forKey: window.id) }
             guard let element = result.handles[window.id] else { continue }
             registerHandle(element, for: window.id)
         }
     }
 
-    private func applyWeakSurfaceMetadata(
+    /// 只投影已知身份。一次 Space 查询失败时放行该窗口，不用否定值收窄列表。
+    func applySurfaceMetadata(
         layerSnapshot: WindowLayerSnapshot?,
-        existingWindows: [WindowID: ProcessID]?,
         screenWindows: [ScreenWindow],
-        capturedMembershipEpochs: [ProcessID: UInt64]
+        presence: [WindowID: WindowPresence],
+        capturedMembershipEpochs: [ProcessID: UInt64],
+        restrictToPreviousDesktop: Bool,
+        membership: (WindowID) -> SpaceClassifier.Membership?
     ) {
-        guard let existingWindows else { return }
-        var onScreenIDs = layerSnapshot?.onScreenWindowIDs ?? []
-
-        for window in screenWindows {
-            guard existingWindows[window.windowID] == window.pid else { continue }
-            if window.isOnScreen { onScreenIDs.insert(window.windowID) }
+        var onScreenIDs = Set<WindowID>()
+        for window in screenWindows where window.isOnScreen && registry.contains(window.windowID, pid: window.pid) {
+            onScreenIDs.insert(window.windowID)
         }
-
-        for (id, pid) in existingWindows where registry.contains(id, pid: pid) {
-            guard capturedMembershipEpochs[pid, default: 0] == membershipEpochs[pid, default: 0] else { continue }
+        var allowed: Set<WindowID>? = restrictToPreviousDesktop ? [] : nil
+        for window in registry.allWindows {
+            let id = window.id, pid = window.pid
+            guard capturedMembershipEpochs[pid, default: 0] == membershipEpochs[pid, default: 0],
+                  presence[id] != .absent, !registry.isQuarantined(id) else {
+                allowed?.insert(id)
+                continue
+            }
+            let location = membership(id)
+            let onScreen = onScreenIDs.contains(id) || (layerSnapshot?.switchableWindows[id] == pid
+                && layerSnapshot?.onScreenWindowIDs.contains(id) == true)
             registry.observeSurface(
-                windowID: id,
-                pid: pid,
-                isOnCurrentSpace: onScreenIDs.contains(id) ? true : nil,
-                isFullscreen: spaceClassifier.fullscreenStatus(id)
+                windowID: id, pid: pid, isOnScreen: onScreen,
+                isOnCurrentSpace: location?.current, isFullscreen: location?.fullscreen
             )
+            if location?.onPreviousDesktop != false { allowed?.insert(id) }
         }
+        fullscreenEscapeWindowIDs = allowed
     }
 
     private func recoverStrongSurfaceTargets(
         screenWindows: [ScreenWindow],
-        layerSnapshot: WindowLayerSnapshot?
+        layerSnapshot: WindowLayerSnapshot?,
+        capturedMembershipEpochs: [ProcessID: UInt64],
+        spaceIDs: (WindowID) -> [Int]?
     ) {
         let candidates = Self.strongSurfaceCandidates(
             screenWindows: screenWindows,
             layerSnapshot: layerSnapshot,
             knownWindowIDs: registry.allWindowIDs,
             suppressedWindowIDs: Set(suppressedWindows.keys),
-            isAssignedToSpace: spaceClassifier.isAssignedToSpace
+            spaceIDs: spaceIDs
         )
 
         for candidate in candidates {
+            guard capturedMembershipEpochs[candidate.pid, default: 0] == membershipEpochs[candidate.pid, default: 0]
+            else { continue }
             guard let element = resolver.recoverWindowElement(
                 windowID: candidate.windowID,
                 pid: candidate.pid,
@@ -469,7 +475,7 @@ final class WindowStore {
         layerSnapshot: WindowLayerSnapshot?,
         knownWindowIDs: Set<WindowID>,
         suppressedWindowIDs: Set<WindowID>,
-        isAssignedToSpace: (WindowID) -> Bool?
+        spaceIDs: (WindowID) -> [Int]?
     ) -> [ScreenWindow] {
         guard let layerSnapshot else { return [] }
         return screenWindows.filter { window in
@@ -478,7 +484,7 @@ final class WindowStore {
                 && window.isOnScreen
                 && layerSnapshot.onScreenWindowIDs.contains(window.windowID)
                 && layerSnapshot.switchableWindows[window.windowID] == window.pid
-                && isAssignedToSpace(window.windowID) == true
+                && spaceIDs(window.windowID)?.isEmpty == false
         }
     }
 
@@ -490,33 +496,6 @@ final class WindowStore {
             Self.logger.notice("removing targets for terminated pid=\(pid, privacy: .public)")
             observer.forgetTerminatedApp(pid)
             removeTerminatedApp(pid)
-        }
-    }
-
-    private func rebuildFullscreenEscapeProjection() {
-        guard currentSpaceIsFullscreen, !includesOtherSpaces() else {
-            fullscreenEscapeWindowIDs = nil
-            return
-        }
-        guard !lastDesktopSpaceIDs.isEmpty, spaceClassifier.canQueryWindowSpaces else {
-            fullscreenEscapeWindowIDs = nil
-            return
-        }
-
-        let windows = registry.state.windows
-        var allowed = Set(windows.filter { $0.isOnCurrentSpace || $0.isFullscreen }.map(\.id))
-        let desktopWindows = windows.filter { !$0.isOnCurrentSpace && !$0.isFullscreen }
-        let escapeDesktopIDs = desktopWindows.compactMap { window in
-            spaceClassifier.isOnAnySpace(window.id, of: lastDesktopSpaceIDs) ? window.id : nil
-        }
-        allowed.formUnion(escapeDesktopIDs)
-
-        if escapeDesktopIDs.isEmpty,
-           !desktopWindows.isEmpty,
-           lastDesktopSpaceIDs.isDisjoint(with: spaceClassifier.allSpaceIDs) {
-            fullscreenEscapeWindowIDs = nil
-        } else {
-            fullscreenEscapeWindowIDs = allowed
         }
     }
 
@@ -535,8 +514,8 @@ final class WindowStore {
 
     private nonisolated static func probeWindowLiveness(
         _ probes: [WindowHandle]
-    ) async -> [WindowID: WindowHandleLiveness] {
-        await withTaskGroup(of: (WindowID, WindowHandleLiveness).self) { group in
+    ) async -> [WindowID: WindowPresence] {
+        await withTaskGroup(of: (WindowID, WindowPresence).self) { group in
             for probe in probes {
                 group.addTask {
                     guard probe.pid != NSRunningApplication.ownProcessID else {
@@ -551,16 +530,16 @@ final class WindowStore {
                     )
                     switch error {
                     case .success:
-                        return (probe.id, .alive)
+                        return (probe.id, .present)
                     case .invalidUIElement:
-                        return (probe.id, .dead)
+                        return (probe.id, .absent)
                     default:
                         return (probe.id, .unknown)
                     }
                 }
             }
 
-            var result: [WindowID: WindowHandleLiveness] = [:]
+            var result: [WindowID: WindowPresence] = [:]
             for await (id, liveness) in group {
                 result[id] = liveness
             }

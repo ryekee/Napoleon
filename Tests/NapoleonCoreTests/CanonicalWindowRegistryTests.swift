@@ -5,7 +5,7 @@ import Testing
     @Test func focusOrderSkipsStaleAndDuplicateIDsAndRestoresQuarantinedRank() {
         var registry = registry(windows: [w(1, pid: 10), w(2, pid: 20), w(3)], mru: [2, 2, 99, 1])
         #expect(registry.windowsInFocusOrder.map(\.id) == [2, 1, 3])
-        registry.applySemanticAudit(pid: 20, windows: [], isComplete: true, existingWindows: [:])
+        registry.applySemanticAudit(pid: 20, windows: [], isComplete: true, presence: [2: .absent])
         #expect(registry.windowsInFocusOrder.map(\.id) == [1, 3])
         registry.recordFocus(2)
         #expect(registry.windowsInFocusOrder.map(\.id) == [2, 1, 3])
@@ -14,7 +14,7 @@ import Testing
     @Test func incompleteAuditPreservesExistingTargetsAndMRU() {
         var registry = registry(windows: [w(1, pid: 10), w(2, pid: 20)], mru: [2, 1])
 
-        registry.applySemanticAudit(pid: 10, windows: [], isComplete: false, existingWindows: [:])
+        registry.applySemanticAudit(pid: 10, windows: [], isComplete: false, presence: [1: .absent])
 
         #expect(registry.state.windows.map(\.id) == [1, 2])
         #expect(registry.state.mru.order == [2, 1])
@@ -23,7 +23,7 @@ import Testing
     @Test func failedWeakSnapshotCannotQuarantineAnything() {
         var registry = registry(windows: [w(1, pid: 10)], mru: [1])
 
-        registry.applySemanticAudit(pid: 10, windows: [], isComplete: true, existingWindows: nil)
+        registry.applySemanticAudit(pid: 10, windows: [], isComplete: true, presence: [:])
 
         #expect(registry.state.windows.map(\.id) == [1])
         #expect(!registry.isQuarantined(1))
@@ -32,7 +32,7 @@ import Testing
     @Test func firstConfirmedAbsenceQuarantinesWithoutForgettingMRU() {
         var registry = registry(windows: [w(1, pid: 10), w(2, pid: 20)], mru: [1, 2])
 
-        registry.applySemanticAudit(pid: 10, windows: [], isComplete: true, existingWindows: [:])
+        registry.applySemanticAudit(pid: 10, windows: [], isComplete: true, presence: [1: .absent])
 
         #expect(registry.state.windows.map(\.id) == [2])
         #expect(registry.state.mru.order == [1, 2])
@@ -43,7 +43,7 @@ import Testing
         var registry = registry(windows: [w(1, pid: 10), w(2, pid: 20)], mru: [1, 2])
 
         for _ in 0..<2 {
-            registry.applySemanticAudit(pid: 10, windows: [], isComplete: true, existingWindows: [:])
+            registry.applySemanticAudit(pid: 10, windows: [], isComplete: true, presence: [1: .absent])
         }
 
         #expect(registry.allWindows.map(\.id) == [2])
@@ -52,7 +52,7 @@ import Testing
 
     @Test func semanticObservationRestoresQuarantinedTargetAtItsPreviousRank() {
         var registry = registry(windows: [w(1, pid: 10), w(2, pid: 20)], mru: [1, 2])
-        registry.applySemanticAudit(pid: 10, windows: [], isComplete: true, existingWindows: [:])
+        registry.applySemanticAudit(pid: 10, windows: [], isComplete: true, presence: [1: .absent])
 
         registry.observeSemanticWindow(w(1, pid: 10))
 
@@ -77,7 +77,7 @@ import Testing
             w(1, pid: 10, minimized: true, hidden: true, onCurrentSpace: false)
         ])
 
-        registry.observeSurface(windowID: 1, pid: 10, isOnCurrentSpace: true)
+        registry.observeSurface(windowID: 1, pid: 10, isOnScreen: true)
 
         let target = registry.state.windows.first
         #expect(target?.isOnCurrentSpace == true)
@@ -85,21 +85,37 @@ import Testing
         #expect(target?.isHiddenApp == false)
     }
 
-    @Test func reusedWindowIDFromAnotherProcessDoesNotRescueAStaleTarget() {
+    @Test func surfaceAloneCannotRestoreQuarantinedWindow() {
         var registry = registry(windows: [w(1, pid: 10)], mru: [1])
-
-        registry.applySemanticAudit(pid: 10, windows: [], isComplete: true, existingWindows: [1: 99])
-
+        registry.applySemanticAudit(pid: 10, windows: [], isComplete: true, presence: [1: .absent])
+        registry.observeSurface(windowID: 1, pid: 10, isOnScreen: true, isFullscreen: true)
+        registry.observeSurface(windowID: 1, pid: 10)
         #expect(registry.isQuarantined(1))
+        #expect(registry.window(1)?.isFullscreen == false)
+        registry.applySemanticAudit(pid: 10, windows: [], isComplete: true, presence: [1: .present])
+        #expect(registry.windowsInFocusOrder.map(\.id) == [1])
     }
 
-    @Test func weakExistenceForSameIdentityPreservesCrossSpaceTarget() {
+    @Test func knownSpaceDoesNotProveThatAWindowIsVisible() {
+        var registry = registry(windows: [w(1, pid: 10, minimized: true, hidden: true, onCurrentSpace: false)])
+        registry.observeSurface(windowID: 1, pid: 10, isOnCurrentSpace: true)
+        #expect(registry.window(1)?.isMinimized == true)
+        #expect(registry.window(1)?.isHiddenApp == true)
+        #expect(registry.window(1)?.isOnCurrentSpace == true)
+    }
+
+    @Test func livenessAloneDoesNotMoveWindowsBetweenSpaces() {
+        var registry = registry(windows: [w(1, pid: 10), w(2, pid: 10, onCurrentSpace: false)], mru: [2, 1])
+        let initial = registry.state
+        for _ in 0..<2 {
+            registry.applySemanticAudit(pid: 10, windows: [], isComplete: true, presence: [1: .present, 2: .unknown])
+        }
+        #expect(registry.state == initial)
+    }
+
+    @Test func currentSemanticEvidenceWinsOverAnOlderFailedProbe() {
         var registry = registry(windows: [w(1, pid: 10)], mru: [1])
-
-        registry.applySemanticAudit(pid: 10, windows: [], isComplete: true, existingWindows: [1: 10])
-
-        #expect(registry.state.windows.map(\.id) == [1])
-        #expect(registry.state.windows.first?.isOnCurrentSpace == false)
+        registry.applySemanticAudit(pid: 10, windows: [w(1, pid: 10)], isComplete: true, presence: [1: .absent])
         #expect(!registry.isQuarantined(1))
     }
 

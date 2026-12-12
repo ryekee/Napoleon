@@ -8,6 +8,11 @@ public struct WindowState: Equatable, Sendable {
     }
 }
 
+/// 每次审计对已知窗口的判断。没有读到窗口或探测失败时，保留原来的生命周期。
+public enum WindowPresence: Equatable, Sendable {
+    case present, absent, unknown
+}
+
 /// 用户可切换窗口的唯一语义状态。
 ///
 /// 只有 AX 语义证据可以创建目标；Window Server / ScreenCaptureKit 只能更新已知目标。
@@ -83,8 +88,14 @@ public struct CanonicalWindowRegistry: Equatable, Sendable {
     }
 
     public mutating func observeSemanticWindow(_ window: WindowInfo) {
-        if let existing = targets[window.id], existing.info.pid != window.pid {
-            remove(window.id)
+        var window = window
+        if let existing = targets[window.id] {
+            if existing.info.pid != window.pid {
+                remove(window.id)
+            } else {
+                // AX 枚举没有全屏归属。仅在身份不变时沿用上次确认值，直到 Space 查询成功。
+                window.isFullscreen = existing.info.isFullscreen
+            }
         }
 
         if targets[window.id] == nil {
@@ -94,55 +105,51 @@ public struct CanonicalWindowRegistry: Equatable, Sendable {
         targets[window.id] = Target(info: window, lifecycle: .active)
     }
 
-    /// 弱来源只能丰富已由 AX 建立的身份；同一 WindowID 被其它进程复用时也不会命中。
+    /// 桌面归属不等于窗口可见。只有实际在屏的证据才能修复隐藏和最小化标记。
+    /// 显示信息不能创建窗口、解除隔离或改变 MRU。
     public mutating func observeSurface(
         windowID: WindowID,
         pid: ProcessID,
+        isOnScreen: Bool = false,
         isOnCurrentSpace: Bool? = nil,
         isFullscreen: Bool? = nil
     ) {
-        guard var target = targets[windowID], target.info.pid == pid else { return }
-        if let isOnCurrentSpace {
+        guard var target = targets[windowID], target.info.pid == pid, target.lifecycle == .active else { return }
+        if isOnScreen {
+            target.info.isOnCurrentSpace = true
+            target.info.isMinimized = false
+            target.info.isHiddenApp = false
+        } else if let isOnCurrentSpace {
             target.info.isOnCurrentSpace = isOnCurrentSpace
-            if isOnCurrentSpace {
-                target.info.isMinimized = false
-                target.info.isHiddenApp = false
-            }
         }
         if let isFullscreen { target.info.isFullscreen = isFullscreen }
-        target.lifecycle = .active
         targets[windowID] = target
     }
 
-    /// `existingWindows == nil` 表示弱来源失败；失败永远不能产生负面结论。
     public mutating func applySemanticAudit(
         pid: ProcessID,
         windows: [WindowInfo],
         isComplete: Bool,
-        existingWindows: [WindowID: ProcessID]?
+        presence: [WindowID: WindowPresence]
     ) {
-        let semanticWindows = windows.filter { $0.pid == pid }
-        let observedIDs = Set(semanticWindows.map(\.id))
-        for window in semanticWindows {
+        var observedIDs: Set<WindowID> = []
+        for window in windows where window.pid == pid {
+            observedIDs.insert(window.id)
             observeSemanticWindow(window)
         }
 
-        guard isComplete, let existingWindows else { return }
-        let missingIDs = insertionOrder.filter {
-            targets[$0]?.info.pid == pid && !observedIDs.contains($0)
-        }
-
-        for id in missingIDs {
-            guard var target = targets[id] else { continue }
-            if existingWindows[id] == pid {
-                target.info.isOnCurrentSpace = false
-                target.lifecycle = .active
-                targets[id] = target
-            } else if target.lifecycle == .active {
-                target.lifecycle = .quarantined
-                targets[id] = target
-            } else {
-                remove(id)
+        for id in insertionOrder where !observedIDs.contains(id) && targets[id]?.info.pid == pid {
+            switch presence[id, default: .unknown] {
+            case .present:
+                targets[id]?.lifecycle = .active
+            case .absent where isComplete:
+                if isQuarantined(id) {
+                    remove(id)
+                } else {
+                    targets[id]?.lifecycle = .quarantined
+                }
+            default:
+                break
             }
         }
     }

@@ -71,23 +71,26 @@ import Testing
             entry(id: 77, pid: 400, layer: 3)
         ]))
 
-        let existingWindows = WindowLayerSnapshot.existingWindows(
+        let presence = WindowLayerSnapshot.presence(
             layerSnapshot: snapshot,
             knownWindows: [73: 100, 75: 200, 76: 300, 77: 300],
-            liveness: [73: .dead, 75: .alive, 76: .unknown, 77: .alive]
+            liveness: [73: .absent, 75: .present, 76: .unknown, 77: .present]
         )
+        #expect(presence == [73: .absent, 75: .present, 76: .unknown, 77: .absent])
+        #expect(WindowLayerSnapshot.presence(
+            layerSnapshot: nil, knownWindows: [73: 100], liveness: [73: .absent]
+        ) == [73: .absent])
+        #expect(WindowLayerSnapshot.presence(
+            layerSnapshot: nil, knownWindows: [73: 100], liveness: [73: .unknown]
+        ) == [73: .unknown])
+    }
 
-        #expect(existingWindows == [74: 100, 75: 200, 76: 300])
-        #expect(WindowLayerSnapshot.existingWindows(
-            layerSnapshot: nil,
-            knownWindows: [73: 100],
-            liveness: [73: .dead]
-        ) == [:])
-        #expect(WindowLayerSnapshot.existingWindows(
-            layerSnapshot: nil,
-            knownWindows: [73: 100],
-            liveness: [73: .unknown]
-        ) == nil)
+    @Test func staleSurfaceCannotRescueAnUnknownHandleAndReusedIDIsRejected() {
+        let layers = WindowLayerSnapshot(switchableWindows: [1: 100, 2: 999], onScreenWindowIDs: [1, 2])
+        let presence = WindowLayerSnapshot.presence(
+            layerSnapshot: layers, knownWindows: [1: 100, 2: 100], liveness: [1: .unknown, 2: .present]
+        )
+        #expect(presence == [1: .unknown, 2: .absent])
     }
 
     @Test func snapshotFailsOpenWhenNoSwitchableWindowsCanBeRead() {

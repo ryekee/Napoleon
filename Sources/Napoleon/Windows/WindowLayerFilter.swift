@@ -2,12 +2,6 @@ import CoreGraphics
 import Foundation
 import NapoleonCore
 
-enum WindowHandleLiveness: Equatable, Sendable {
-    case alive
-    case dead
-    case unknown
-}
-
 struct WindowLayerSnapshot: Equatable, Sendable {
     let switchableWindows: [WindowID: ProcessID]
     let nonSwitchableWindows: [WindowID: ProcessID]
@@ -29,35 +23,20 @@ struct WindowLayerSnapshot: Equatable, Sendable {
         return nonSwitchableWindows[id] != pid
     }
 
-    /// Window Server 的 layer-0 列表会保留已关闭窗口的 backing surface，不能单独证明窗口存活。
-    /// 已缓存 AX 窗口句柄的存活探测优先；失败保持未知，避免误删隐藏、最小化或跨 Space 窗口。
-    static func existingWindows(
+    /// 残留的 layer-0 表面不能证明窗口存活。只有明确的身份冲突或非标准层
+    /// 可以排除旧目标，快照缺项时保留 AX 探测的原始结果。
+    static func presence(
         layerSnapshot: WindowLayerSnapshot?,
         knownWindows: [WindowID: ProcessID],
-        liveness: [WindowID: WindowHandleLiveness]
-    ) -> [WindowID: ProcessID]? {
-        let hasConclusiveLiveness = liveness.values.contains { $0 != .unknown }
-        guard layerSnapshot != nil || hasConclusiveLiveness else { return nil }
-
-        var result = layerSnapshot?.switchableWindows ?? [:]
+        liveness: [WindowID: WindowPresence]
+    ) -> [WindowID: WindowPresence] {
+        guard let layerSnapshot else { return liveness }
+        var result = liveness
         for (id, pid) in knownWindows {
-            let observedPID = layerSnapshot?.switchableWindows[id] ?? layerSnapshot?.nonSwitchableWindows[id]
-            if let observedPID, observedPID != pid { continue }
-            if layerSnapshot?.nonSwitchableWindows[id] == pid {
-                if result[id] == pid { result.removeValue(forKey: id) }
-                continue
-            }
-            switch liveness[id] ?? .unknown {
-            case .alive:
-                result[id] = pid
-            case .unknown:
-                if result[id] == nil || result[id] == pid {
-                    result[id] = pid
-                }
-            case .dead:
-                if result[id] == pid {
-                    result.removeValue(forKey: id)
-                }
+            if let owner = layerSnapshot.switchableWindows[id] {
+                if owner != pid { result[id] = .absent }
+            } else if layerSnapshot.nonSwitchableWindows[id] != nil {
+                result[id] = .absent
             }
         }
         return result
