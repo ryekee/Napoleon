@@ -949,52 +949,39 @@ enum DiagnosticsServiceError: Error, Equatable, LocalizedError, Sendable {
     }
 }
 
+/// 只在用户选择搜索诊断后保存事件，直到退出该模式、交接报告或到达两小时期限。
+/// 事件和过期计时器都由同一串行队列管理。只有用户发起的报告导出会写入搜索内容。
 final class SearchDiagnosticStore: @unchecked Sendable {
     typealias FileRemovalRetrySchedule = @Sendable (
         TimeInterval,
         @escaping @Sendable () -> Void
     ) -> Void
 
-    let fileURL: URL
-
-    private let directory: URL
+    private let queue = DispatchQueue(label: "com.napoleon.Napoleon.search-diagnostics", qos: .utility)
     private let now: @Sendable () -> Date
-    private let closeAppendFile: @Sendable (FileHandle) throws -> Void
-    private let removeOrphanFile: @Sendable (URL) throws -> Void
-    private let removeSearchFile: @Sendable (URL) throws -> Void
-    private let scheduleFileRemovalRetry: FileRemovalRetrySchedule
-    private let logSearchFileRemovalFailure: @Sendable (String) -> Void
-    private let queue = DispatchQueue(label: "com.ryekee.napoleon.search-diagnostics", qos: .utility)
     private var isActive = false
     private var storedEvents: [DiagnosticSearchEvent] = []
     private var earliestTimestamp: Date?
     private var latestTimestamp: Date?
     private var expiryTimer: DispatchSourceTimer?
     private var scheduledExpiryTimestamp: Date?
-    private var pendingFileError: Error?
-    private var fileIdentity: FileIdentity?
-    private var fileNeedsRewrite = false
-    private var fileRemovalToken: UUID?
+
+    private let directory: URL
+    private let removeLegacyFile: @Sendable (URL) throws -> Void
+    private let scheduleFileRemovalRetry: FileRemovalRetrySchedule
+    private let logSearchFileRemovalFailure: @Sendable (String) -> Void
+    private var pendingCleanupError: Error?
 
     init(
         directory: URL,
         now: @escaping @Sendable () -> Date = { Date() },
-        closeAppendFile: @escaping @Sendable (FileHandle) throws -> Void = { try $0.close() },
-        removeOrphanFile: @escaping @Sendable (URL) throws -> Void = { url in
-            guard Darwin.unlink(url.path) == 0 else {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
-        },
-        removeSearchFile: @escaping @Sendable (URL) throws -> Void = { url in
+        removeLegacyFile: @escaping @Sendable (URL) throws -> Void = { url in
             guard Darwin.unlink(url.path) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
         },
         scheduleFileRemovalRetry: @escaping FileRemovalRetrySchedule = { delay, action in
-            DispatchQueue.global(qos: .utility).asyncAfter(
-                deadline: .now() + max(0, delay),
-                execute: action
-            )
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay, execute: action)
         },
         logSearchFileRemovalFailure: @escaping @Sendable (String) -> Void = { _ in
             SearchDiagnosticStore.logger.error("search_diagnostics_delete_failed")
@@ -1002,486 +989,61 @@ final class SearchDiagnosticStore: @unchecked Sendable {
     ) {
         self.directory = directory
         self.now = now
-        self.closeAppendFile = closeAppendFile
-        self.removeOrphanFile = removeOrphanFile
-        self.removeSearchFile = removeSearchFile
+        self.removeLegacyFile = removeLegacyFile
         self.scheduleFileRemovalRetry = scheduleFileRemovalRetry
         self.logSearchFileRemovalFailure = logSearchFileRemovalFailure
-        fileURL = directory.appending(path: "search-diagnostics.jsonl", directoryHint: .notDirectory)
     }
 
     func begin() {
-        queue.async {
-            self.isActive = true
-            self.storedEvents.removeAll()
-            self.earliestTimestamp = nil
-            self.latestTimestamp = nil
-            self.cancelExpiryTimer()
-            self.pendingFileError = nil
-            self.fileIdentity = nil
-            self.fileNeedsRewrite = !self.removeFile()
-            self.createDirectory()
-            self.fileNeedsRewrite = self.fileNeedsRewrite || self.pendingFileError != nil
-            self.removeOrphanTemporaryFiles()
-        }
+        queue.async { self.reset(active: true) }
+    }
+
+    func discard() {
+        queue.async { self.reset(active: false) }
+    }
+
+    private func reset(active: Bool) {
+        isActive = active
+        storedEvents.removeAll()
+        earliestTimestamp = nil
+        latestTimestamp = nil
+        cancelExpiryTimer()
     }
 
     func append(_ event: DiagnosticSearchEvent) {
         queue.async {
             guard self.isActive else { return }
-
             self.storedEvents.append(event)
             self.updateTimestampBounds(adding: event.timestamp)
-
-            let retentionCutoff = self.latestTimestamp?.addingTimeInterval(-Self.retentionInterval)
-            if let retentionCutoff,
-               self.earliestTimestamp.map({ $0 < retentionCutoff }) == true {
-                self.removeEvents(olderThan: retentionCutoff)
-                self.recomputeTimestampBounds()
-                self.writeEventsAtomically()
-            } else if self.fileNeedsRewrite {
-                self.writeEventsAtomically()
-            } else {
-                self.appendEventLine(event)
-            }
-            self.scheduleNextExpiry()
+            self.expireEvents()
         }
     }
 
     func events(since cutoff: Date) async throws -> [DiagnosticSearchEvent] {
         try await withCheckedThrowingContinuation { continuation in
-            queue.async { [weak self] in
-                guard let self else {
-                    continuation.resume(returning: [])
-                    return
-                }
-
-                guard self.isActive else {
-                    if let error = self.consumePendingFileError() {
-                        continuation.resume(throwing: error)
-                    } else {
-                        continuation.resume(returning: [])
-                    }
-                    return
-                }
-
-                let previousCount = self.storedEvents.count
-                self.removeEvents(olderThan: cutoff)
-                if self.storedEvents.count != previousCount {
-                    self.recomputeTimestampBounds()
-                    self.writeEventsAtomically()
-                } else if self.fileNeedsRewrite {
-                    self.writeEventsAtomically()
-                } else if !self.currentFileStateIsValid() {
-                    self.writeEventsAtomically()
-                }
-                self.scheduleNextExpiry()
-
-                if let error = self.consumePendingFileError() {
+            queue.async {
+                if let error = self.pendingCleanupError {
+                    self.pendingCleanupError = nil
                     continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: self.storedEvents)
+                    return
                 }
+                self.expireEvents(before: cutoff)
+                continuation.resume(returning: self.storedEvents)
             }
         }
     }
 
-    func discard() {
-        queue.async {
-            self.isActive = false
-            self.storedEvents.removeAll()
+    // 不依赖事件按时间排序。即使睡眠或系统时间变化延迟了计时器，导出时仍检查期限。
+    private func expireEvents(before cutoff: Date = .distantPast) {
+        guard let earliestTimestamp, let latestTimestamp else { return }
+        let expiredThrough = max(now(), latestTimestamp).addingTimeInterval(-DiagnosticsService.retentionInterval)
+        if earliestTimestamp <= expiredThrough || earliestTimestamp < cutoff {
+            storedEvents.removeAll { $0.timestamp <= expiredThrough || $0.timestamp < cutoff }
             self.earliestTimestamp = nil
             self.latestTimestamp = nil
-            self.cancelExpiryTimer()
-            self.fileIdentity = nil
-            self.fileNeedsRewrite = !self.removeFile()
-            self.removeOrphanTemporaryFiles()
+            for event in storedEvents { updateTimestampBounds(adding: event.timestamp) }
         }
-    }
-
-    private static let retentionInterval: TimeInterval = 7_200
-    private static let fileRemovalRetryDelays: [TimeInterval] = [1, 5, 30]
-    private static let temporaryFilePrefix = ".search-diagnostics-"
-    private static let temporaryFileSuffix = ".tmp"
-    private static let logger = Logger(
-        subsystem: "com.napoleon.Napoleon",
-        category: "search-diagnostics"
-    )
-
-    private struct FileIdentity: Equatable {
-        let device: UInt64
-        let inode: UInt64
-        let length: Int64
-    }
-
-    private struct FileRemovalIdentity: Equatable {
-        let device: UInt64
-        let inode: UInt64
-        let fileType: mode_t
-    }
-
-    private enum FileError: Error {
-        case unexpectedFile
-    }
-
-    private func createDirectory() {
-        do {
-            try DiagnosticFileSecurity.createDirectory(
-                at: directory,
-                withIntermediateDirectories: true
-            )
-        } catch {
-            recordFileError(error)
-        }
-    }
-
-    @discardableResult
-    private func removeFile() -> Bool {
-        let token = UUID()
-        fileRemovalToken = token
-
-        let expectedIdentity: FileRemovalIdentity
-        do {
-            guard let identity = try fileRemovalIdentity() else {
-                clearFileRemoval(token: token)
-                return true
-            }
-            expectedIdentity = identity
-        } catch {
-            recordFileError(error)
-            clearFileRemoval(token: token)
-            logSearchFileRemovalFailure("search_diagnostics_delete_failed")
-            return false
-        }
-
-        return attemptFileRemoval(
-            expectedIdentity: expectedIdentity,
-            retryIndex: 0,
-            token: token
-        )
-    }
-
-    @discardableResult
-    private func attemptFileRemoval(
-        expectedIdentity: FileRemovalIdentity,
-        retryIndex: Int,
-        token: UUID
-    ) -> Bool {
-        guard fileRemovalToken == token else { return false }
-
-        do {
-            guard let currentIdentity = try fileRemovalIdentity() else {
-                clearFileRemoval(token: token)
-                return true
-            }
-            guard currentIdentity == expectedIdentity else {
-                clearFileRemoval(token: token)
-                return true
-            }
-            try removeSearchFile(fileURL)
-            clearFileRemoval(token: token)
-            return true
-        } catch {
-            if Self.isFileNotFound(error) {
-                clearFileRemoval(token: token)
-                return true
-            }
-
-            recordFileError(error)
-            if retryIndex < Self.fileRemovalRetryDelays.count {
-                let delay = Self.fileRemovalRetryDelays[retryIndex]
-                scheduleFileRemovalRetry(delay) { [self] in
-                    queue.async { [self] in
-                        _ = attemptFileRemoval(
-                            expectedIdentity: expectedIdentity,
-                            retryIndex: retryIndex + 1,
-                            token: token
-                        )
-                    }
-                }
-            } else {
-                clearFileRemoval(token: token)
-                logSearchFileRemovalFailure("search_diagnostics_delete_failed")
-            }
-            return false
-        }
-    }
-
-    private func fileRemovalIdentity() throws -> FileRemovalIdentity? {
-        var metadata = stat()
-        guard Darwin.lstat(fileURL.path, &metadata) == 0 else {
-            if errno == ENOENT { return nil }
-            throw currentPOSIXError()
-        }
-        let fileType = metadata.st_mode & S_IFMT
-        guard fileType == S_IFREG || fileType == S_IFLNK else {
-            throw FileError.unexpectedFile
-        }
-        return .init(
-            device: UInt64(metadata.st_dev),
-            inode: UInt64(metadata.st_ino),
-            fileType: fileType
-        )
-    }
-
-    private func clearFileRemoval(token: UUID) {
-        if fileRemovalToken == token {
-            fileRemovalToken = nil
-        }
-    }
-
-    private static func isFileNotFound(_ error: Error) -> Bool {
-        let error = error as NSError
-        return (error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError)
-            || (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT))
-    }
-
-    private func removeOrphanTemporaryFiles() {
-        let children: [URL]
-        do {
-            children = try FileManager.default.contentsOfDirectory(
-                at: directory,
-                includingPropertiesForKeys: nil,
-                options: [.skipsSubdirectoryDescendants]
-            )
-        } catch let error as NSError
-            where error.domain == NSCocoaErrorDomain
-                && (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError) {
-            return
-        } catch {
-            recordFileError(error)
-            return
-        }
-
-        for child in children where isManagedTemporaryFileName(child.lastPathComponent) {
-            var metadata = stat()
-            guard Darwin.lstat(child.path, &metadata) == 0 else {
-                if errno != ENOENT {
-                    recordFileError(currentPOSIXError())
-                }
-                continue
-            }
-            let fileType = metadata.st_mode & S_IFMT
-            guard fileType == S_IFREG || fileType == S_IFLNK else { continue }
-
-            do {
-                try removeOrphanFile(child)
-            } catch let error as POSIXError where error.code == .ENOENT {
-                continue
-            } catch {
-                recordFileError(error)
-            }
-        }
-    }
-
-    private func isManagedTemporaryFileName(_ name: String) -> Bool {
-        guard name.hasPrefix(Self.temporaryFilePrefix),
-              name.hasSuffix(Self.temporaryFileSuffix) else {
-            return false
-        }
-        let uuidStart = name.index(name.startIndex, offsetBy: Self.temporaryFilePrefix.count)
-        let uuidEnd = name.index(name.endIndex, offsetBy: -Self.temporaryFileSuffix.count)
-        let uuidString = String(name[uuidStart..<uuidEnd])
-        guard let uuid = UUID(uuidString: uuidString) else { return false }
-        return uuid.uuidString.caseInsensitiveCompare(uuidString) == .orderedSame
-    }
-
-    // ponytail: 搜索诊断由用户临时启用，事件量按低千级上限处理；只有现场数据证明更大时才改分段文件。
-    private func writeEventsAtomically() {
-        guard !storedEvents.isEmpty else {
-            fileIdentity = nil
-            fileNeedsRewrite = !removeFile()
-            return
-        }
-
-        createDirectory()
-
-        do {
-            let encoder = JSONEncoder()
-            var data = Data()
-            for event in storedEvents {
-                data.append(try encoder.encode(event))
-                data.append(0x0A)
-            }
-            fileIdentity = try replaceFileAtomically(with: data)
-            fileNeedsRewrite = false
-        } catch {
-            fileIdentity = nil
-            fileNeedsRewrite = true
-            recordFileError(error)
-        }
-    }
-
-    private func appendEventLine(_ event: DiagnosticSearchEvent) {
-        do {
-            var data = try JSONEncoder().encode(event)
-            data.append(0x0A)
-            fileIdentity = try append(data)
-            fileNeedsRewrite = false
-        } catch {
-            recordFileError(error)
-            fileIdentity = nil
-            fileNeedsRewrite = true
-            writeEventsAtomically()
-        }
-    }
-
-    private func append(_ data: Data) throws -> FileIdentity {
-        let flags = O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC
-        let descriptor: Int32
-        if fileIdentity == nil {
-            descriptor = Darwin.open(fileURL.path, flags | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
-        } else {
-            descriptor = Darwin.open(fileURL.path, flags)
-        }
-        guard descriptor >= 0 else { throw currentPOSIXError() }
-
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
-        var closed = false
-        defer {
-            if !closed {
-                try? handle.close()
-            }
-        }
-
-        let before = try identity(for: descriptor)
-        if let fileIdentity {
-            guard before == fileIdentity else { throw FileError.unexpectedFile }
-        } else {
-            guard before.length == 0 else { throw FileError.unexpectedFile }
-        }
-        guard Darwin.fchmod(descriptor, DiagnosticFileSecurity.fileMode) == 0 else {
-            throw currentPOSIXError()
-        }
-
-        try handle.write(contentsOf: data)
-        let after = try identity(for: descriptor)
-        guard after.device == before.device,
-              after.inode == before.inode,
-              after.length == before.length + Int64(data.count) else {
-            throw FileError.unexpectedFile
-        }
-
-        try closeAppendFile(handle)
-        closed = true
-        try validateCurrentFile(matching: after)
-        return after
-    }
-
-    private func replaceFileAtomically(with data: Data) throws -> FileIdentity {
-        let temporaryURL = directory.appending(
-            path: "\(Self.temporaryFilePrefix)\(UUID().uuidString)\(Self.temporaryFileSuffix)",
-            directoryHint: .notDirectory
-        )
-        var renamed = false
-        var temporaryFileCreated = false
-        defer {
-            if temporaryFileCreated && !renamed {
-                do {
-                    try removeOrphanFile(temporaryURL)
-                } catch {
-                    // The caller records the primary replace error after this secondary cleanup error.
-                    recordFileError(error)
-                }
-            }
-        }
-
-        let descriptor = Darwin.open(
-            temporaryURL.path,
-            O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-            S_IRUSR | S_IWUSR
-        )
-        guard descriptor >= 0 else { throw currentPOSIXError() }
-        temporaryFileCreated = true
-        guard Darwin.fchmod(descriptor, DiagnosticFileSecurity.fileMode) == 0 else {
-            let error = currentPOSIXError()
-            Darwin.close(descriptor)
-            throw error
-        }
-
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
-        var closed = false
-        defer {
-            if !closed {
-                try? handle.close()
-            }
-        }
-
-        try handle.write(contentsOf: data)
-        try handle.synchronize()
-        let identity = try identity(for: descriptor)
-        guard identity.length == Int64(data.count) else { throw FileError.unexpectedFile }
-        try handle.close()
-        closed = true
-
-        guard Darwin.rename(temporaryURL.path, fileURL.path) == 0 else {
-            throw currentPOSIXError()
-        }
-        renamed = true
-        return identity
-    }
-
-    private func identity(for descriptor: Int32) throws -> FileIdentity {
-        var metadata = stat()
-        guard Darwin.fstat(descriptor, &metadata) == 0 else { throw currentPOSIXError() }
-        guard (metadata.st_mode & S_IFMT) == S_IFREG else { throw FileError.unexpectedFile }
-        return FileIdentity(
-            device: UInt64(metadata.st_dev),
-            inode: UInt64(metadata.st_ino),
-            length: metadata.st_size
-        )
-    }
-
-    private func validateCurrentFile(matching expectedIdentity: FileIdentity) throws {
-        let descriptor = Darwin.open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else { throw currentPOSIXError() }
-
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
-        var closed = false
-        defer {
-            if !closed {
-                try? handle.close()
-            }
-        }
-
-        let currentIdentity = try identity(for: descriptor)
-        guard currentIdentity == expectedIdentity else { throw FileError.unexpectedFile }
-        try handle.close()
-        closed = true
-    }
-
-    private func currentFileStateIsValid() -> Bool {
-        guard let fileIdentity else { return storedEvents.isEmpty }
-        do {
-            try validateCurrentFile(matching: fileIdentity)
-            return true
-        } catch {
-            recordFileError(error)
-            self.fileIdentity = nil
-            fileNeedsRewrite = true
-            return false
-        }
-    }
-
-    private func currentPOSIXError() -> POSIXError {
-        POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-    }
-
-    private func recordFileError(_ error: Error) {
-        pendingFileError = error
-    }
-
-    private func consumePendingFileError() -> Error? {
-        defer { pendingFileError = nil }
-        return pendingFileError
-    }
-
-    private func removeEvents(olderThan cutoff: Date) {
-        storedEvents.removeAll { $0.timestamp < cutoff }
-    }
-
-    private func removeEvents(atOrBefore cutoff: Date) {
-        storedEvents.removeAll { $0.timestamp <= cutoff }
+        scheduleNextExpiry()
     }
 
     private func updateTimestampBounds(adding timestamp: Date) {
@@ -1489,40 +1051,19 @@ final class SearchDiagnosticStore: @unchecked Sendable {
         latestTimestamp = max(latestTimestamp ?? timestamp, timestamp)
     }
 
-    private func recomputeTimestampBounds() {
-        earliestTimestamp = nil
-        latestTimestamp = nil
-        for event in storedEvents {
-            updateTimestampBounds(adding: event.timestamp)
-        }
-    }
-
     private func scheduleNextExpiry() {
-        guard let earliestTimestamp else {
-            cancelExpiryTimer()
-            return
-        }
-
-        let expiryTimestamp = earliestTimestamp.addingTimeInterval(Self.retentionInterval)
-        if expiryTimer != nil, scheduledExpiryTimestamp == expiryTimestamp {
-            return
-        }
-
+        let expiry = earliestTimestamp?.addingTimeInterval(DiagnosticsService.retentionInterval)
+        guard expiry != scheduledExpiryTimestamp else { return }
         cancelExpiryTimer()
-
+        guard let expiry else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        let delay = max(0, expiryTimestamp.timeIntervalSince(now()))
-        timer.schedule(deadline: .now() + delay)
+        timer.schedule(wallDeadline: .now() + max(0, expiry.timeIntervalSince(now())))
         timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            self.cancelExpiryTimer()
-            self.removeEvents(atOrBefore: self.now().addingTimeInterval(-Self.retentionInterval))
-            self.recomputeTimestampBounds()
-            self.writeEventsAtomically()
-            self.scheduleNextExpiry()
+            self?.cancelExpiryTimer()
+            self?.expireEvents()
         }
         expiryTimer = timer
-        scheduledExpiryTimestamp = expiryTimestamp
+        scheduledExpiryTimestamp = expiry
         timer.resume()
     }
 
@@ -1531,6 +1072,70 @@ final class SearchDiagnosticStore: @unchecked Sendable {
         expiryTimer?.cancel()
         expiryTimer = nil
         scheduledExpiryTimestamp = nil
+    }
+
+    // MARK: - 旧版本遗留文件。只在启动时清理，不读取文件内容，不创建诊断目录。
+
+    private static let logger = Logger(subsystem: "com.napoleon.Napoleon", category: "search-diagnostics")
+    private static let retryDelays: [TimeInterval] = [1, 5, 30]
+
+    func clearOnLaunch() {
+        queue.async {
+            self.reset(active: false)
+            do {
+                guard let root = try DiagnosticArtifactIdentity.atPath(self.directory),
+                      root.fileType == S_IFDIR else { return }
+                let source = self.directory.appending(path: "search-diagnostics.jsonl", directoryHint: .notDirectory)
+                self.removeLegacyFileIfUnchanged(source, in: root)
+                let files = try FileManager.default.contentsOfDirectory(
+                    at: self.directory, includingPropertiesForKeys: nil
+                )
+                for file in files where Self.isLegacyTemporaryFile(file.lastPathComponent) {
+                    self.removeLegacyFileIfUnchanged(file, in: root)
+                }
+            } catch {
+                self.recordCleanupFailure(error)
+            }
+        }
+    }
+
+    private static func isLegacyTemporaryFile(_ name: String) -> Bool {
+        let prefix = ".search-diagnostics-"
+        let suffix = ".tmp"
+        guard name.hasPrefix(prefix), name.hasSuffix(suffix) else { return false }
+        let stem = String(name.dropFirst(prefix.count).dropLast(suffix.count))
+        guard let uuid = UUID(uuidString: stem) else { return false }
+        return uuid.uuidString.caseInsensitiveCompare(stem) == .orderedSame
+    }
+
+    private func removeLegacyFileIfUnchanged(
+        _ file: URL, in root: DiagnosticArtifactIdentity,
+        expected: DiagnosticArtifactIdentity? = nil, retry: Int = 0
+    ) {
+        do {
+            guard try DiagnosticArtifactIdentity.atPath(directory) == root,
+                  let identity = try DiagnosticArtifactIdentity.atPath(file),
+                  identity.fileType == S_IFREG || identity.fileType == S_IFLNK,
+                  expected == nil || identity == expected else { return }
+            do {
+                try removeLegacyFile(file)
+            } catch {
+                if DiagnosticsService.isFileNotFound(error) { return }
+                guard retry < Self.retryDelays.count else { throw error }
+                scheduleFileRemovalRetry(Self.retryDelays[retry]) { [self] in
+                    queue.async { [self] in
+                        removeLegacyFileIfUnchanged(file, in: root, expected: identity, retry: retry + 1)
+                    }
+                }
+            }
+        } catch {
+            recordCleanupFailure(error)
+        }
+    }
+
+    private func recordCleanupFailure(_ error: Error) {
+        pendingCleanupError = error
+        logSearchFileRemovalFailure("search_diagnostics_delete_failed")
     }
 }
 
@@ -1545,7 +1150,7 @@ final class DiagnosticsService: ObservableObject {
         .first!
         .appending(path: "Napoleon/Diagnostics", directoryHint: .isDirectory)
 
-    nonisolated private static let retentionInterval: TimeInterval = 7_200
+    nonisolated fileprivate static let retentionInterval: TimeInterval = 7_200
 
     private let directory: URL
     private let snapshot: @MainActor () -> DiagnosticSnapshot
@@ -1583,7 +1188,7 @@ final class DiagnosticsService: ObservableObject {
         self.now = now
         self.reportResourceValues = reportResourceValues
 
-        self.searchStore.discard()
+        self.searchStore.clearOnLaunch()
         let startupDate = now()
         let scheduleRemoval = commands.scheduleRemoval
         startupCleanup = Task.detached(priority: .utility) {
@@ -1891,7 +1496,7 @@ final class DiagnosticsService: ObservableObject {
         }
     }
 
-    nonisolated private static func isFileNotFound(_ error: Error) -> Bool {
+    nonisolated fileprivate static func isFileNotFound(_ error: Error) -> Bool {
         let error = error as NSError
         return (error.domain == NSCocoaErrorDomain
                 && (error.code == NSFileNoSuchFileError

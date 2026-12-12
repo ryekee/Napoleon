@@ -31,18 +31,48 @@ import Testing
         #expect(events.map(\.query) == ["new"])
     }
 
-    @Test func discardRemovesSensitiveSearchFile() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let store = SearchDiagnosticStore(directory: directory, now: Date.init)
+    @Test func recordingAndDiscardNeverCreateAnIntermediateDirectory() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let store = SearchDiagnosticStore(directory: directory, now: { .searchDiagnosticTestNow })
+        let event = DiagnosticSearchEvent.fixture(timestamp: .searchDiagnosticTestNow, query: "private")
+        store.append(event)
+        #expect(try await store.events(since: .distantPast).isEmpty)
         store.begin()
-        store.append(.fixture(timestamp: .now, query: "private"))
+        store.append(event)
+        #expect(try await store.events(since: .distantPast) == [event])
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
         store.discard()
-        _ = try await store.events(since: .distantPast)
-        #expect(FileManager.default.fileExists(atPath: store.fileURL.path) == false)
+        store.append(event)
+        #expect(try await store.events(since: .distantPast).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
     }
 
-    @Test func discardRetriesOneOrTwoTransientSearchFileRemovalFailures() async throws {
+    @Test func recordingNeedsNoWritableLocationAndIsIsolatedBySession() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try Data("untouched".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = SearchDiagnosticStore(directory: file.appending(path: "invalid"))
+        store.begin()
+        store.append(.fixture(timestamp: .now, query: "first"))
+        store.begin()
+        store.append(.fixture(timestamp: .now, query: "second"))
+        #expect(try await store.events(since: .distantPast).map(\.query) == ["second"])
+        #expect(try String(contentsOf: file, encoding: .utf8) == "untouched")
+    }
+
+    @Test func outOfOrderEventsRespectTheDeadlineAndKeepCaptureOrder() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let now = Date.searchDiagnosticTestNow
+        let store = SearchDiagnosticStore(directory: directory, now: { now })
+        store.begin()
+        for age in [0, 7_201, 7_199, 7_200, 1] {
+            store.append(.fixture(timestamp: now.addingTimeInterval(-Double(age)), query: "\(age)"))
+        }
+        #expect(try await store.events(since: .distantPast).map(\.query) == ["0", "7199", "1"])
+        #expect(try await store.events(since: now.addingTimeInterval(-1)).map(\.query) == ["0", "1"])
+    }
+
+    @Test func launchRetriesOneOrTwoTransientSearchFileRemovalFailures() async throws {
         for failureCount in [1, 2] {
             let directory = FileManager.default.temporaryDirectory
                 .appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -61,12 +91,12 @@ import Testing
             let harness = SearchFileRemovalHarness(failuresBeforeSuccess: failureCount)
             let store = SearchDiagnosticStore(
                 directory: directory,
-                removeSearchFile: { url in try harness.remove(url) },
+                removeLegacyFile: { url in try harness.remove(url) },
                 scheduleFileRemovalRetry: { delay, action in harness.schedule(delay, action: action) },
                 logSearchFileRemovalFailure: { code in harness.log(code) }
             )
 
-            store.discard()
+            store.clearOnLaunch()
             try await waitForSearchRemovalAttempts(failureCount + 1, in: harness)
 
             #expect(FileManager.default.fileExists(atPath: fileURL.path) == false)
@@ -78,17 +108,19 @@ import Testing
         }
     }
 
-    @MainActor @Test func leavingSearchRetriesSensitiveFileRemovalWithoutEventsCall() async throws {
+    @MainActor @Test func diagnosticsStartupRetriesLegacyRemovalWithoutEventsCall() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let harness = SearchFileRemovalHarness(failuresBeforeSuccess: 1)
         let store = SearchDiagnosticStore(
             directory: directory,
             now: { .searchDiagnosticTestNow },
-            removeSearchFile: { url in try harness.remove(url) },
+            removeLegacyFile: { url in try harness.remove(url) },
             scheduleFileRemovalRetry: { delay, action in harness.schedule(delay, action: action) },
             logSearchFileRemovalFailure: { code in harness.log(code) }
         )
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("private".utf8).write(to: directory.appending(path: "search-diagnostics.jsonl"))
         let service = DiagnosticsService(
             directory: directory,
             snapshot: snapshot,
@@ -104,33 +136,10 @@ import Testing
         )
 
         service.selectIssue(.search)
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow, query: "private"))
-        try await waitForSearchLineCount(1, at: store.fileURL)
         service.selectIssue(.general)
         try await waitForSearchRemovalAttempts(2, in: harness)
 
-        #expect(FileManager.default.fileExists(atPath: store.fileURL.path) == false)
-        #expect(harness.scheduledDelays == [1])
-    }
-
-    @Test func expiryTimerRetriesSensitiveFileRemovalWithoutEventsCall() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let now = Date(timeIntervalSince1970: 7_200)
-        let harness = SearchFileRemovalHarness(failuresBeforeSuccess: 1)
-        let store = SearchDiagnosticStore(
-            directory: directory,
-            now: { now },
-            removeSearchFile: { url in try harness.remove(url) },
-            scheduleFileRemovalRetry: { delay, action in harness.schedule(delay, action: action) },
-            logSearchFileRemovalFailure: { code in harness.log(code) }
-        )
-
-        store.begin()
-        store.append(.fixture(timestamp: Date(timeIntervalSince1970: 0), query: "expired private"))
-        try await waitForSearchRemovalAttempts(2, in: harness)
-
-        #expect(FileManager.default.fileExists(atPath: store.fileURL.path) == false)
+        #expect(FileManager.default.fileExists(atPath: directory.appending(path: "search-diagnostics.jsonl").path) == false)
         #expect(harness.scheduledDelays == [1])
     }
 
@@ -143,12 +152,12 @@ import Testing
         let harness = SearchFileRemovalHarness(failuresBeforeSuccess: .max)
         let store = SearchDiagnosticStore(
             directory: directory,
-            removeSearchFile: { url in try harness.remove(url) },
+            removeLegacyFile: { url in try harness.remove(url) },
             scheduleFileRemovalRetry: { delay, action in harness.schedule(delay, action: action) },
             logSearchFileRemovalFailure: { code in harness.log(code) }
         )
 
-        store.discard()
+        store.clearOnLaunch()
         try await waitForSearchRemovalAttempts(4, in: harness)
 
         #expect(FileManager.default.fileExists(atPath: fileURL.path))
@@ -177,7 +186,7 @@ import Testing
             logSearchFileRemovalFailure: { code in harness.log(code) }
         )
 
-        store.discard()
+        store.clearOnLaunch()
         _ = try await store.events(since: .distantPast)
 
         #expect(FileManager.default.fileExists(atPath: fileURL.path) == false)
@@ -194,21 +203,19 @@ import Testing
         let harness = SearchFileRemovalHarness(failuresBeforeSuccess: 1, defersRetries: true)
         let store = SearchDiagnosticStore(
             directory: directory,
-            removeSearchFile: { url in try harness.remove(url) },
+            removeLegacyFile: { url in try harness.remove(url) },
             scheduleFileRemovalRetry: { delay, action in harness.schedule(delay, action: action) },
             logSearchFileRemovalFailure: { code in harness.log(code) }
         )
 
-        store.discard()
+        store.clearOnLaunch()
         try await waitForSearchRemovalAttempts(1, in: harness)
         try FileManager.default.removeItem(at: fileURL)
         let replacementTarget = directory.appending(path: "replacement-target")
         try Data("replacement".utf8).write(to: replacementTarget)
         try FileManager.default.createSymbolicLink(at: fileURL, withDestinationURL: replacementTarget)
         harness.runNextRetry()
-        do {
-            _ = try await store.events(since: .distantPast)
-        } catch SearchStoreTestError.injectedSearchFileRemovalFailure {}
+        _ = try await store.events(since: .distantPast)
 
         #expect(harness.removeAttempts == 1)
         #expect(isSymbolicLink(at: fileURL))
@@ -223,59 +230,50 @@ import Testing
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try Data("private".utf8).write(to: fileURL)
 
-        let store = SearchDiagnosticStore(directory: directory, now: Date.init)
+        let store = SearchDiagnosticStore(directory: directory)
         _ = try await store.events(since: .distantPast)
 
-        #expect(FileManager.default.fileExists(atPath: store.fileURL.path) == true)
+        #expect(FileManager.default.fileExists(atPath: directory.appending(path: "search-diagnostics.jsonl").path) == true)
     }
 
-    @Test func discardDeletesItsQueuedSensitiveFileAfterStoreIsReleased() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let appendStarted = DispatchSemaphore(value: 0)
-        let allowAppendToFinish = DispatchSemaphore(value: 0)
-        let now: @Sendable () -> Date = {
-            appendStarted.signal()
-            allowAppendToFinish.wait()
-            return Date(timeIntervalSince1970: 7_201)
-        }
-        var store: SearchDiagnosticStore? = SearchDiagnosticStore(directory: directory, now: now)
-        let fileURL = try #require(store?.fileURL)
-
-        store?.begin()
-        store?.append(.fixture(timestamp: Date(timeIntervalSince1970: 7_201), query: "private"))
-        #expect(appendStarted.wait(timeout: .now() + 1) == .success)
-        store?.discard()
-        store = nil
-        allowAppendToFinish.signal()
-        try await Task.sleep(nanoseconds: 50_000_000)
-
-        #expect(FileManager.default.fileExists(atPath: fileURL.path) == false)
+    @Test func legacyCleanupDoesNotFollowASymlinkedDirectory() async throws {
+        let parent = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let target = parent.appending(path: "target")
+        let link = parent.appending(path: "diagnostics")
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let privateFile = target.appending(path: "search-diagnostics.jsonl")
+        try Data("untouched".utf8).write(to: privateFile)
+        let store = SearchDiagnosticStore(directory: link)
+        store.clearOnLaunch()
+        _ = try await store.events(since: .distantPast)
+        #expect(try String(contentsOf: privateFile, encoding: .utf8) == "untouched")
     }
 
-    @Test func discardRemovesDanglingSymbolicLink() async throws {
+    @Test func launchRemovesDanglingSymbolicLink() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let store = SearchDiagnosticStore(directory: directory, now: Date.init)
+        let store = SearchDiagnosticStore(directory: directory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(
-            at: store.fileURL,
+            at: directory.appending(path: "search-diagnostics.jsonl"),
             withDestinationURL: directory.appending(path: "missing", directoryHint: .notDirectory)
         )
 
-        store.discard()
+        store.clearOnLaunch()
         _ = try await store.events(since: .distantPast)
 
         var linkExists = true
         do {
-            _ = try FileManager.default.destinationOfSymbolicLink(atPath: store.fileURL.path)
+            _ = try FileManager.default.destinationOfSymbolicLink(atPath: directory.appending(path: "search-diagnostics.jsonl").path)
         } catch {
             linkExists = false
         }
         #expect(linkExists == false)
     }
 
-    @Test func beginRemovesOnlyManagedOrphanTemporaryFiles() async throws {
+    @Test func launchRemovesOnlyManagedOrphanTemporaryFiles() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -291,7 +289,7 @@ import Testing
         try FileManager.default.createDirectory(at: matchingDirectory, withIntermediateDirectories: false)
 
         let store = SearchDiagnosticStore(directory: directory)
-        store.begin()
+        store.clearOnLaunch()
         _ = try await store.events(since: .distantPast)
 
         #expect(FileManager.default.fileExists(atPath: regularOrphan.path) == false)
@@ -299,20 +297,6 @@ import Testing
         #expect(try String(contentsOf: symbolicLinkTarget, encoding: .utf8) == "private target")
         #expect(FileManager.default.fileExists(atPath: invalidName.path))
         #expect(FileManager.default.fileExists(atPath: matchingDirectory.path))
-    }
-
-    @Test func discardRemovesManagedOrphanTemporaryFiles() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let orphan = managedSearchTemporaryURL(in: directory)
-        try Data("private".utf8).write(to: orphan)
-        let store = SearchDiagnosticStore(directory: directory)
-
-        store.discard()
-        _ = try await store.events(since: .distantPast)
-
-        #expect(FileManager.default.fileExists(atPath: orphan.path) == false)
     }
 
     @Test func orphanCleanupFailureIsReportedExactlyOnce() async throws {
@@ -323,15 +307,20 @@ import Testing
         try Data("private".utf8).write(to: orphan)
         let store = SearchDiagnosticStore(
             directory: directory,
-            removeOrphanFile: { _ in throw SearchStoreTestError.injectedOrphanCleanupFailure }
+            removeLegacyFile: { _ in throw SearchStoreTestError.injectedOrphanCleanupFailure },
+            scheduleFileRemovalRetry: { _, action in action() }
         )
 
-        store.discard()
+        store.clearOnLaunch()
+        // Drain the initial attempt and three queued retries.
         var observedCleanupError = false
-        do {
-            _ = try await store.events(since: .distantPast)
-        } catch SearchStoreTestError.injectedOrphanCleanupFailure {
-            observedCleanupError = true
+        for _ in 0..<4 {
+            do {
+                _ = try await store.events(since: .distantPast)
+            } catch SearchStoreTestError.injectedOrphanCleanupFailure {
+                observedCleanupError = true
+                break
+            }
         }
 
         #expect(observedCleanupError)
@@ -347,42 +336,40 @@ import Testing
         try Data("private".utf8).write(to: orphan)
         let store = SearchDiagnosticStore(
             directory: directory,
-            removeOrphanFile: { url in
+            removeLegacyFile: { url in
                 try FileManager.default.removeItem(at: url)
                 throw POSIXError(.ENOENT)
             }
         )
 
-        store.discard()
+        store.clearOnLaunch()
 
         #expect(try await store.events(since: .distantPast).isEmpty)
         #expect(FileManager.default.fileExists(atPath: orphan.path) == false)
     }
 
-    @Test func atomicRewriteReportsPrimaryErrorBeforeTemporaryCleanupFailure() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let store = SearchDiagnosticStore(
-            directory: directory,
-            now: { .searchDiagnosticTestNow },
-            removeOrphanFile: { _ in throw SearchStoreTestError.injectedOrphanCleanupFailure }
-        )
+    @Test func idleEventsExpireWithoutAnExportOrAnotherKeystroke() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let expired = BooleanProbe()
+        let timerCheckedClock = BooleanProbe()
+        let start = Date.searchDiagnosticTestNow
+        let store = SearchDiagnosticStore(directory: directory, now: {
+            if expired.value {
+                timerCheckedClock.setTrue()
+                return start.addingTimeInterval(1)
+            }
+            return start
+        })
         store.begin()
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow, query: "first"))
-        try await waitForSearchQueries(["first"], at: store.fileURL)
-        try FileManager.default.removeItem(at: store.fileURL)
-        try FileManager.default.createDirectory(at: store.fileURL, withIntermediateDirectories: false)
-
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow.addingTimeInterval(1), query: "second"))
-        var observedPrimaryError = false
-        do {
-            _ = try await store.events(since: .distantPast)
-        } catch let error as POSIXError {
-            observedPrimaryError = error.code == .EISDIR
+        store.append(.fixture(timestamp: start.addingTimeInterval(-7_199.95), query: "private"))
+        #expect(try await store.events(since: .distantPast).count == 1)
+        expired.setTrue()
+        for _ in 0..<100 {
+            if timerCheckedClock.value { break }
+            try await Task.sleep(for: .milliseconds(10))
         }
-
-        #expect(observedPrimaryError)
-        #expect(try managedSearchTemporaryFiles(in: directory).isEmpty == false)
+        #expect(timerCheckedClock.value)
+        #expect(try await store.events(since: .distantPast).isEmpty)
     }
 
     @Test func exactTwoHourExpiryRemovesTheEvent() async throws {
@@ -392,179 +379,8 @@ import Testing
         let store = SearchDiagnosticStore(directory: directory, now: { now })
         store.begin()
         store.append(.fixture(timestamp: Date(timeIntervalSince1970: 0), query: "expired"))
-        try await Task.sleep(nanoseconds: 50_000_000)
-
         let events = try await store.events(since: .distantPast)
         #expect(events.isEmpty)
-    }
-
-    @Test func consecutiveAppendsKeepTheSameFileIdentity() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let store = SearchDiagnosticStore(
-            directory: directory,
-            now: { Date(timeIntervalSince1970: 10_000) }
-        )
-        store.begin()
-        store.append(.fixture(timestamp: Date(timeIntervalSince1970: 10_000), query: "first"))
-        try await waitForSearchLineCount(1, at: store.fileURL)
-        let firstInode = try inode(at: store.fileURL)
-
-        store.append(.fixture(timestamp: Date(timeIntervalSince1970: 10_001), query: "second"))
-        try await waitForSearchLineCount(2, at: store.fileURL)
-        let secondInode = try inode(at: store.fileURL)
-
-        #expect(secondInode == firstInode)
-    }
-
-    @Test func deletedSearchFileIsRecoveredByTheSameAppend() async throws {
-        let store = makeSearchStore()
-        store.begin()
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow, query: "first"))
-        try await waitForSearchQueries(["first"], at: store.fileURL)
-
-        try FileManager.default.removeItem(at: store.fileURL)
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow.addingTimeInterval(1), query: "second"))
-
-        try await waitForSearchQueries(["first", "second"], at: store.fileURL)
-    }
-
-    @Test func truncatedSearchFileIsRecoveredByTheSameAppend() async throws {
-        let store = makeSearchStore()
-        store.begin()
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow, query: "first"))
-        try await waitForSearchQueries(["first"], at: store.fileURL)
-
-        let handle = try FileHandle(forWritingTo: store.fileURL)
-        try handle.truncate(atOffset: 0)
-        try handle.close()
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow.addingTimeInterval(1), query: "second"))
-
-        try await waitForSearchQueries(["first", "second"], at: store.fileURL)
-    }
-
-    @Test func replacedSearchFileIsRecoveredByTheSameAppend() async throws {
-        let store = makeSearchStore()
-        store.begin()
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow, query: "first"))
-        try await waitForSearchQueries(["first"], at: store.fileURL)
-
-        try Data("external replacement".utf8).write(to: store.fileURL, options: .atomic)
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow.addingTimeInterval(1), query: "second"))
-
-        try await waitForSearchQueries(["first", "second"], at: store.fileURL)
-    }
-
-    @Test func symbolicLinkReplacementIsRecoveredWithoutTouchingItsTarget() async throws {
-        let store = makeSearchStore()
-        store.begin()
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow, query: "first"))
-        try await waitForSearchQueries(["first"], at: store.fileURL)
-
-        let targetURL = store.fileURL.deletingLastPathComponent().appending(path: "external-target")
-        try Data("external target".utf8).write(to: targetURL)
-        try FileManager.default.removeItem(at: store.fileURL)
-        try FileManager.default.createSymbolicLink(at: store.fileURL, withDestinationURL: targetURL)
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow.addingTimeInterval(1), query: "second"))
-
-        try await waitForSearchQueries(["first", "second"], at: store.fileURL)
-        #expect(try String(contentsOf: targetURL, encoding: .utf8) == "external target")
-        #expect(isSymbolicLink(at: store.fileURL) == false)
-    }
-
-    @Test func recoveredFileErrorIsReportedExactlyOnce() async throws {
-        let store = makeSearchStore()
-        store.begin()
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow, query: "first"))
-        try await waitForSearchQueries(["first"], at: store.fileURL)
-
-        try FileManager.default.removeItem(at: store.fileURL)
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow.addingTimeInterval(1), query: "second"))
-
-        var observedError = false
-        do {
-            _ = try await store.events(since: .distantPast)
-        } catch {
-            observedError = true
-        }
-        #expect(observedError)
-
-        let events = try await store.events(since: .distantPast)
-        #expect(events.map(\.query) == ["first", "second"])
-    }
-
-    @Test func appendCloseErrorIsReportedAndRecovered() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let closeFailure = OneShotCloseFailure()
-        let store = SearchDiagnosticStore(
-            directory: directory,
-            now: { .searchDiagnosticTestNow },
-            closeAppendFile: closeFailure.close
-        )
-        store.begin()
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow, query: "first"))
-
-        var observedError = false
-        do {
-            _ = try await store.events(since: .distantPast)
-        } catch {
-            observedError = true
-        }
-        #expect(observedError)
-
-        let events = try await store.events(since: .distantPast)
-        #expect(events.map(\.query) == ["first"])
-        #expect(try readSearchEvents(at: store.fileURL) == events)
-    }
-
-    @Test func pathDeletedDuringAppendCloseIsRecoveredByTheSameAppend() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let fileURL = directory.appending(path: "search-diagnostics.jsonl")
-        let closeMutation = DeletePathOnSecondClose(fileURL: fileURL)
-        let store = SearchDiagnosticStore(
-            directory: directory,
-            now: { .searchDiagnosticTestNow },
-            closeAppendFile: closeMutation.close
-        )
-        store.begin()
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow, query: "first"))
-        try await waitForSearchQueries(["first"], at: store.fileURL)
-
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow.addingTimeInterval(1), query: "second"))
-
-        try await waitForSearchQueries(["first", "second"], at: store.fileURL)
-    }
-
-    @Test func eventsRecoversAFileChangedAfterTheLastAppend() async throws {
-        let store = makeSearchStore()
-        store.begin()
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow, query: "first"))
-        try await waitForSearchQueries(["first"], at: store.fileURL)
-        try Data("external replacement".utf8).write(to: store.fileURL, options: .atomic)
-
-        var observedError = false
-        do {
-            _ = try await store.events(since: .distantPast)
-        } catch {
-            observedError = true
-        }
-        #expect(observedError)
-        try await waitForSearchQueries(["first"], at: store.fileURL)
-        #expect(try await store.events(since: .distantPast).map(\.query) == ["first"])
-    }
-
-    @Test func eventsWithoutCleanupKeepsTheSameFileIdentity() async throws {
-        let store = makeSearchStore()
-        store.begin()
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow, query: "first"))
-        try await waitForSearchQueries(["first"], at: store.fileURL)
-        let firstInode = try inode(at: store.fileURL)
-
-        _ = try await store.events(since: .distantPast)
-
-        #expect(try inode(at: store.fileURL) == firstInode)
     }
 
     @Test func oneThousandAppendsRemainCompleteAndDecodable() async throws {
@@ -582,29 +398,16 @@ import Testing
             ))
         }
 
-        try await waitForSearchLineCount(1_000, at: store.fileURL, attempts: 6_000)
-        let appendedEvents = try readSearchEvents(at: store.fileURL)
-        #expect(appendedEvents.count == 1_000)
-        #expect(appendedEvents.first?.query == "query-0")
-        #expect(appendedEvents.last?.query == "query-999")
-
         let events = try await store.events(since: .distantPast)
         #expect(events.count == 1_000)
         #expect(events.first?.query == "query-0")
         #expect(events.last?.query == "query-999")
-        #expect(appendedEvents == events)
-    }
-
-    @Test func searchSourceDirectoryAndFileUsePrivatePermissions() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let store = SearchDiagnosticStore(directory: directory, now: { .searchDiagnosticTestNow })
-        store.begin()
-        store.append(.fixture(timestamp: .searchDiagnosticTestNow, query: "private"))
-        try await waitForSearchLineCount(1, at: store.fileURL)
-
-        #expect(try posixMode(at: directory) == 0o700)
-        #expect(try posixMode(at: store.fileURL) == 0o600)
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
+        let encoded = try await DiagnosticsService.encodeSearchEvents(events)
+        let decoded = try encoded.split(separator: 0x0A).map {
+            try JSONDecoder().decode(DiagnosticSearchEvent.self, from: Data($0))
+        }
+        #expect(decoded == events)
     }
 
     @MainActor @Test func generalReportExcludesSensitiveFilesAndTitles() async throws {
@@ -694,6 +497,34 @@ import Testing
         #expect(event.results.map(\.windowTitle) == ["Secret A"])
     }
 
+    @MainActor @Test func explicitSearchExportIncludesTheSameJSONLinesInARealZIP() async throws {
+        let service = try await makeService(issue: .search, query: "购物", commands: .init(
+            exportUnifiedLog: { try Data("synthetic".utf8).write(to: $0) },
+            encodePNG: DiagnosticCommands.live.encodePNG,
+            zip: DiagnosticCommands.live.zip,
+            scheduleRemoval: { _, _ in }
+        ))
+        service.recordSearch(query: "two\nlines", results: [])
+        let zip = try await service.prepareReport()
+        let root = zip.deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = zip.deletingPathExtension()
+        let extracted = root.appending(path: "extracted.jsonl")
+        let result = try await DiagnosticProcessRunner(timeout: 10).run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/unzip"),
+            arguments: ["-p", zip.path, directory.lastPathComponent + "/search.jsonl"],
+            standardOutputURL: extracted, maxOutputBytes: 16_384
+        )
+        #expect(result.terminationStatus == 0 && !result.outputTruncated)
+        let data = try Data(contentsOf: extracted)
+        #expect(try data == Data(contentsOf: directory.appending(path: "search.jsonl")))
+        let events = try data.split(separator: 0x0A).map {
+            try JSONDecoder().decode(DiagnosticSearchEvent.self, from: Data($0))
+        }
+        #expect(events.map(\.query) == ["购物", "two\nlines"])
+        #expect(!FileManager.default.fileExists(atPath: root.appending(path: "search-diagnostics.jsonl").path))
+    }
+
     @MainActor @Test func thumbnailReportUsesOnlyCacheHits() async throws {
         let service = try await makeService(issue: .thumbnail, cachedIDs: [42])
         let report = try await service.prepareReportDirectory()
@@ -730,15 +561,16 @@ import Testing
         }
         let events = try await searchStore.events(since: .distantPast)
         #expect(events.isEmpty)
-        #expect(FileManager.default.fileExists(atPath: searchStore.fileURL.path) == false)
+        #expect(FileManager.default.fileExists(atPath: directory.appending(path: "search-diagnostics.jsonl").path) == false)
 
         service.selectIssue(.search)
         service.recordSearch(query: "f", results: [privateWindow])
         let searchEvents = try await searchStore.events(since: .distantPast)
         #expect(searchEvents.map(\.query) == ["f"])
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
         service.selectIssue(.general)
         _ = try await searchStore.events(since: .distantPast)
-        #expect(FileManager.default.fileExists(atPath: searchStore.fileURL.path) == false)
+        #expect(FileManager.default.fileExists(atPath: directory.appending(path: "search-diagnostics.jsonl").path) == false)
     }
 
     private enum StubError: Error { case failed }
@@ -1068,7 +900,7 @@ import Testing
     @MainActor @Test func handoffAllowsSearchToBeExplicitlyEnabledAgain() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let searchStore = SearchDiagnosticStore(directory: directory)
+        let searchStore = SearchDiagnosticStore(directory: directory, now: { Date(timeIntervalSince1970: 10_000) })
         let service = DiagnosticsService(
             directory: directory,
             snapshot: snapshot,
@@ -1884,9 +1716,6 @@ private extension Date {
 private enum SearchStoreTestError: Error {
     case injectedOrphanCleanupFailure
     case injectedSearchFileRemovalFailure
-    case missingInode
-    case injectedCloseFailure
-    case timedOutWaitingForLineCount(Int)
     case timedOutWaitingForRemovalAttempts(Int)
 }
 
@@ -1948,96 +1777,8 @@ private final class SearchFileRemovalHarness: @unchecked Sendable {
     }
 }
 
-private final class OneShotCloseFailure: @unchecked Sendable {
-    private let lock = NSLock()
-    private var shouldFail = true
-
-    func close(_ handle: FileHandle) throws {
-        let failsNow = lock.withLock {
-            defer { shouldFail = false }
-            return shouldFail
-        }
-        if failsNow {
-            throw SearchStoreTestError.injectedCloseFailure
-        }
-        try handle.close()
-    }
-}
-
-private final class DeletePathOnSecondClose: @unchecked Sendable {
-    private let fileURL: URL
-    private let lock = NSLock()
-    private var closeCount = 0
-
-    init(fileURL: URL) {
-        self.fileURL = fileURL
-    }
-
-    func close(_ handle: FileHandle) throws {
-        try handle.close()
-        let shouldDelete = lock.withLock {
-            closeCount += 1
-            return closeCount == 2
-        }
-        if shouldDelete {
-            try FileManager.default.removeItem(at: fileURL)
-        }
-    }
-}
-
-private func makeSearchStore() -> SearchDiagnosticStore {
-    let directory = FileManager.default.temporaryDirectory
-        .appending(path: UUID().uuidString, directoryHint: .isDirectory)
-    return SearchDiagnosticStore(directory: directory, now: { .searchDiagnosticTestNow })
-}
-
 private func managedSearchTemporaryURL(in directory: URL) -> URL {
     directory.appending(path: ".search-diagnostics-\(UUID().uuidString).tmp")
-}
-
-private func managedSearchTemporaryFiles(in directory: URL) throws -> [URL] {
-    try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        .filter { $0.lastPathComponent.hasPrefix(".search-diagnostics-") && $0.pathExtension == "tmp" }
-}
-
-private func inode(at fileURL: URL) throws -> UInt64 {
-    let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
-    guard let inode = attributes[.systemFileNumber] as? NSNumber else {
-        throw SearchStoreTestError.missingInode
-    }
-    return inode.uint64Value
-}
-
-private func waitForSearchLineCount(
-    _ expectedCount: Int,
-    at fileURL: URL,
-    attempts: Int = 200
-) async throws {
-    for _ in 0..<attempts {
-        if let contents = try? String(contentsOf: fileURL, encoding: .utf8),
-           contents.split(separator: "\n").count == expectedCount {
-            return
-        }
-        try await Task.sleep(nanoseconds: 5_000_000)
-    }
-    throw SearchStoreTestError.timedOutWaitingForLineCount(expectedCount)
-}
-
-private func readSearchEvents(at fileURL: URL) throws -> [DiagnosticSearchEvent] {
-    let contents = try String(contentsOf: fileURL, encoding: .utf8)
-    return try contents.split(separator: "\n").map {
-        try JSONDecoder().decode(DiagnosticSearchEvent.self, from: Data($0.utf8))
-    }
-}
-
-private func waitForSearchQueries(_ queries: [String], at fileURL: URL) async throws {
-    for _ in 0..<200 {
-        if let events = try? readSearchEvents(at: fileURL), events.map(\.query) == queries {
-            return
-        }
-        try await Task.sleep(nanoseconds: 5_000_000)
-    }
-    throw SearchStoreTestError.timedOutWaitingForLineCount(queries.count)
 }
 
 private func waitForSearchRemovalAttempts(
