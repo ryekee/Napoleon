@@ -121,7 +121,7 @@ import Testing
             handles: [1: keptHandle, 2: droppedHandle],
             suppressedWindows: [],
             suppressionIsComplete: true,
-            failure: nil
+            failure: nil, tabbedWindowIDs: [1, 2]
         )
         let layerSnapshot = WindowLayerSnapshot(
             switchableWindows: [1: 100],
@@ -136,6 +136,7 @@ import Testing
 
         #expect(result.appResults.first?.windows.map(\.id) == [1])
         #expect(Set(result.appResults.first?.handles.keys.map { $0 } ?? []) == [1])
+        #expect(result.appResults.first?.tabbedWindowIDs == [1])
         #expect(result.windowLayerSnapshot == layerSnapshot)
     }
 

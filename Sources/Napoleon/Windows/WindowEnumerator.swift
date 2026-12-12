@@ -116,6 +116,7 @@ final class WindowEnumerator: Sendable {
         let failure: ApplicationFailure?
 
         var hasUnresolvedWindows = false
+        var tabbedWindowIDs: Set<WindowID> = []
 
         var semanticIsComplete: Bool { failure == nil && !hasUnresolvedWindows }
     }
@@ -137,7 +138,8 @@ final class WindowEnumerator: Sendable {
                 suppressedWindows: result.suppressedWindows,
                 suppressionIsComplete: result.suppressionIsComplete,
                 failure: result.failure,
-                hasUnresolvedWindows: result.hasUnresolvedWindows
+                hasUnresolvedWindows: result.hasUnresolvedWindows,
+                tabbedWindowIDs: result.tabbedWindowIDs.intersection(ids)
             )
         }
         return EnumerationResult(
@@ -237,6 +239,7 @@ final class WindowEnumerator: Sendable {
         var windows: [WindowInfo] = []
         var handles: [WindowID: AXUIElement] = [:]
         var suppressedWindows: [SuppressedWindow] = []
+        var tabbedWindowIDs = Set<WindowID>()
         var unresolved = elements.contains(where: \.isUnresolved)
         var suppressionIsComplete = !unresolved
         let standardWindowIDs = Self.standardWindowIDs(in: elements)
@@ -253,7 +256,7 @@ final class WindowEnumerator: Sendable {
                 continue
             }
             guard element.role == kAXWindowRole else { continue }
-            if let sheets = attachedSheets(of: element.handle, ownerID: id, pid: app.pid) {
+            if let sheets = attachedSheets(of: element.handle, ownerID: id, pid: app.pid, tabbedWindowIDs: &tabbedWindowIDs) {
                 suppressedWindows.append(contentsOf: sheets)
             } else {
                 suppressionIsComplete = false
@@ -271,7 +274,8 @@ final class WindowEnumerator: Sendable {
         }
         return AppEnumerationResult(
             pid: app.pid, windows: windows, handles: handles, suppressedWindows: suppressedWindows,
-            suppressionIsComplete: suppressionIsComplete, failure: nil, hasUnresolvedWindows: unresolved
+            suppressionIsComplete: suppressionIsComplete, failure: nil, hasUnresolvedWindows: unresolved,
+            tabbedWindowIDs: tabbedWindowIDs
         )
     }
 
@@ -308,11 +312,17 @@ final class WindowEnumerator: Sendable {
         return candidates.first
     }
 
-    private func attachedSheets(of window: AXUIElement, ownerID: WindowID, pid: ProcessID) -> [SuppressedWindow]? {
+    private func attachedSheets(
+        of window: AXUIElement, ownerID: WindowID, pid: ProcessID, tabbedWindowIDs: inout Set<WindowID>
+    ) -> [SuppressedWindow]? {
         guard let children = Self.elementsAttribute(window, kAXChildrenAttribute) else { return nil }
         var sheets: [SuppressedWindow] = []
         for child in children {
             guard let role = Self.stringAttribute(child, kAXRoleAttribute) else { return nil }
+            // 复用现有子元素遍历。AXTabButton 的窗口 ID 属于所选窗口，不能据此猜测其它标签的身份。
+            if role == kAXTabGroupRole, let tabs = Self.elementsAttribute(child, kAXTabsAttribute), tabs.count > 1 {
+                tabbedWindowIDs.insert(ownerID)
+            }
             guard role == kAXSheetRole else { continue }
             guard let id = resolver.windowID(for: child), id != ownerID else { return nil }
             sheets.append(SuppressedWindow(id: id, pid: pid, ownerID: ownerID, element: child))

@@ -45,6 +45,8 @@ final class WindowStore {
     private var reverse: [AXUIElementKey: WindowID] = [:]
     private var suppressedWindows: [WindowID: WindowEnumerator.SuppressedWindow] = [:]
     private var suppressedReverse: [AXUIElementKey: WindowID] = [:]
+    // 后台原生标签仍有有效 AX 句柄和关闭按钮。保留身份与 MRU，暂停作为独立操作目标。
+    private var inactiveTabs: Set<WindowCloseTarget> = []
     private var lastFocusedID: WindowID?
 
     private var lastDesktopSpaceIDs: Set<Int> = []
@@ -156,6 +158,9 @@ final class WindowStore {
     /// 热键路径只读取内存快照；不枚举、不对账、不修剪，也不改变 MRU。
     func snapshot(order: MRUTracker? = nil) -> (windows: [WindowInfo], handles: [WindowID: AXUIElement], currentSpaceIsFullscreen: Bool) {
         var windows = order.map { $0.ordered(registry.state.windows) } ?? registry.windowsInFocusOrder
+        if !inactiveTabs.isEmpty {
+            windows.removeAll { inactiveTabs.contains(WindowCloseTarget($0)) }
+        }
         if !includesOtherSpaces(), let allowed = fullscreenEscapeWindowIDs {
             windows.removeAll { !$0.isOnCurrentSpace && !$0.isFullscreen && !allowed.contains($0.id) }
         }
@@ -170,11 +175,12 @@ final class WindowStore {
     }
 
     func closeTargets(for application: SwitcherApplicationKey) -> Set<WindowCloseTarget> {
-        WindowCloseTarget.snapshot(for: application, in: registry.allWindows)
+        WindowCloseTarget.snapshot(for: application, in: registry.allWindows).subtracting(inactiveTabs)
     }
 
     func requestClose(_ targets: Set<WindowCloseTarget>) async {
-        let pending = targets.subtracting(closeRequestsInFlight)
+        // 菜单打开后，原来的独立窗口也可能已成为后台标签。
+        let pending = targets.subtracting(inactiveTabs).subtracting(closeRequestsInFlight)
         guard !pending.isEmpty else { return }
         closeRequestsInFlight.formUnion(pending)
         defer { closeRequestsInFlight.subtract(pending) }
@@ -323,6 +329,7 @@ final class WindowStore {
             }
         }
 
+        let spaceIDs = SpaceClassifier.queryForAudit(spaceClassifier.spaceIDs)
         var presence = WindowLayerSnapshot.presence(
             layerSnapshot: axResult.windowLayerSnapshot,
             knownWindows: knownWindows,
@@ -339,11 +346,13 @@ final class WindowStore {
                 continue
             }
             observer.registerApp(pid: result.pid)
-            apply(result, presence: &presence)
+            apply(result, presence: &presence) { id in
+                hasTopology && axResult.windowLayerSnapshot?.switchableWindows[id] == result.pid
+                    && spaceIDs(id)?.isEmpty == true
+            }
         }
 
         // 没有该 App 的枚举结果不等于它交回了一份完整的空列表。进程退出另有确证路径。
-        let spaceIDs = SpaceClassifier.queryForAudit(spaceClassifier.spaceIDs)
         recoverStrongSurfaceTargets(
             screenWindows: screenWindows,
             layerSnapshot: axResult.windowLayerSnapshot,
@@ -373,7 +382,8 @@ final class WindowStore {
 
     func apply(
         _ result: WindowEnumerator.AppEnumerationResult,
-        presence: inout [WindowID: WindowPresence]
+        presence: inout [WindowID: WindowPresence],
+        unassigned: (WindowID) -> Bool = { _ in false }
     ) {
         if result.suppressionIsComplete {
             removeSuppressedWindows(pid: result.pid)
@@ -417,7 +427,22 @@ final class WindowStore {
             registry.updateAppHidden(pid: result.pid, isHidden: isHidden)
         }
 
+        // 空的 Space 列表只在同一 App 有原生标签、完整 AX 列表漏列且旧句柄仍有效时才有意义。
+        // 未取得桌面信息不会更改判定。在屏或重新分配到某个桌面时由 applySurfaceMetadata 恢复。
+        if result.semanticIsComplete, !result.tabbedWindowIDs.isEmpty {
+            let listed = Set(windows.map(\.id))
+            for window in registry.allWindows where window.pid == result.pid {
+                let id = window.id
+                guard !listed.contains(id), presence[id] == .present, !window.isHiddenApp, !window.isMinimized,
+                      changes?.titles.contains(id) != true,
+                      changes?.focused.contains(id) != true, changes?.minimized.contains(id) != true,
+                      changes?.hidden == nil, unassigned(id) else { continue }
+                inactiveTabs.insert(WindowCloseTarget(window))
+            }
+        }
+
         for window in windows {
+            inactiveTabs.remove(WindowCloseTarget(window))
             // 旧句柄或旧进程的探测不能阻止本轮 AX 新确认的窗口获取展示信息。
             if presence[window.id] == .absent { presence.removeValue(forKey: window.id) }
             guard changes?.refreshedHandles.contains(window.id) != true,
@@ -450,6 +475,7 @@ final class WindowStore {
             let location = membership(id)
             let onScreen = onScreenIDs.contains(id) || (layerSnapshot?.switchableWindows[id] == pid
                 && layerSnapshot?.onScreenWindowIDs.contains(id) == true)
+            if onScreen || location != nil { inactiveTabs.remove(WindowCloseTarget(window)) }
             let changes = auditChanges?[pid]
             let canRepairVisibility = changes?.minimized.contains(id) != true && changes?.hidden != true
             registry.observeSurface(
@@ -593,6 +619,7 @@ final class WindowStore {
         case .windowDestroyed(let pid, let element):
             advanceMembership(pid)
             handleWindowDestroyed(element: element)
+            if inactiveTabs.contains(where: { $0.pid == pid }) { scheduleAudit() }
 
         case .minimizedChanged(let pid, let element, let isMinimized):
             guard let id = canonicalWindowID(for: element, pid: pid) else { return }
@@ -604,6 +631,8 @@ final class WindowStore {
             recordTitle(id, title: title)
 
         case .focusedWindowChanged(let pid, let element):
+            // 关闭所选标签时，系统有时只通知同一 App 中另一扇窗口获得焦点。
+            if inactiveTabs.contains(where: { $0.pid == pid }) { scheduleAudit() }
             guard let element else { return }
             _ = acceptFocusedElement(element, pid: pid)
         }
@@ -645,7 +674,10 @@ final class WindowStore {
             appBundleID: app.bundleIdentifier,
             isHiddenApp: app.isHidden
         ) else { return }
+        // 新标签与新窗口共享创建通知。只有同进程还有其它目标时才需核对它们的归属。
+        if registry.allWindows.contains(where: { $0.pid == pid && $0.id != result.id }) { scheduleAudit() }
         registry.observeSemanticWindow(result)
+        inactiveTabs.remove(WindowCloseTarget(result))
         registerHandle(element, for: result.id)
     }
 
@@ -665,13 +697,15 @@ final class WindowStore {
     }
 
     func reduceFocusChange(to id: WindowID, verifiedElement: AXUIElement? = nil) {
-        guard let pid = registry.window(id)?.pid else { return }
+        guard let window = registry.window(id) else { return }
+        let pid = window.pid
         if let verifiedElement {
             registerHandle(verifiedElement, for: id)
             auditChanges?[pid, default: .init()].refreshedHandles.insert(id)
         }
         // 隐藏后的 App 内部焦点通知不能代替取消隐藏通知。
         guard auditChanges?[pid]?.hidden != true else { return }
+        if inactiveTabs.remove(WindowCloseTarget(window)) != nil { scheduleAudit() }
         if let previous = lastFocusedID,
            previous != id,
            registry.window(previous) != nil {
@@ -812,6 +846,9 @@ final class WindowStore {
     }
 
     private func trimMappingsToRegistry() {
+        if !inactiveTabs.isEmpty {
+            inactiveTabs = inactiveTabs.filter { registry.contains($0.id, pid: $0.pid) }
+        }
         let validIDs = registry.allWindowIDs
         let staleHandleIDs = handles.keys.filter { !validIDs.contains($0) }
         for id in staleHandleIDs {

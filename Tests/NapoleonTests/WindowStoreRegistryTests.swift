@@ -1,3 +1,4 @@
+import AppKit
 import NapoleonCore
 import CoreGraphics
 import ApplicationServices
@@ -351,6 +352,112 @@ import Testing
                           suppressedWindows: [], suppressionIsComplete: true, failure: nil), presence: &presence)
         #expect(store.snapshot().windows.map(\.id) == [1, 3, 2])
         #expect(store.snapshot().handles[2] != nil)
+    }
+
+    @Test func inactiveTabIsNotOfferedEvenInAllSpacesAndRestoresWithoutLosingRank() {
+        let pid: ProcessID = 420001
+        let original = window(1, pid: pid), anchor = window(2, pid: pid), selected = window(3, pid: pid)
+        let store = WindowStore(initialState: .init(windows: [original, anchor]), includesOtherSpaces: { true })
+        var presence: [WindowID: WindowPresence] = [1: .present]
+        let result = WindowEnumerator.AppEnumerationResult(pid: pid, windows: [anchor, selected], handles: [:],
+            suppressedWindows: [], suppressionIsComplete: true, failure: nil, tabbedWindowIDs: [3])
+        store.apply(result, presence: &presence, unassigned: { $0 == 1 })
+        #expect(store.snapshot().windows.map(\.id) == [2, 3])
+        #expect(store.snapshot(order: MRUTracker(order: [1, 3, 2])).windows.map(\.id) == [3, 2])
+        #expect(store.diagnosticState().mru.order == [1, 2, 3])
+        #expect(store.closeTargets(for: .pid(pid)) == [WindowCloseTarget(anchor), WindowCloseTarget(selected)])
+
+        // 一次未知结果既不能凭空产生后台标签，也不能让已确认的标签重新变成可关闭目标。
+        var partial = result
+        partial.hasUnresolvedWindows = true
+        store.apply(partial, presence: &presence)
+        #expect(store.snapshot().windows.map(\.id) == [2, 3])
+        store.apply(.init(pid: pid, windows: [original, anchor], handles: [:],
+            suppressedWindows: [], suppressionIsComplete: true, failure: nil), presence: &presence)
+        #expect(store.snapshot().windows.map(\.id) == [1, 2, 3])
+        #expect(store.closeTargets(for: .pid(pid)).contains(WindowCloseTarget(original)))
+    }
+
+    @Test func onlyCompleteEvidenceCanExcludeALiveUnassignedTab() throws {
+        let pid: ProcessID = 420001
+        let rows = (1...8).map { window(WindowID($0), pid: pid) }
+        let store = WindowStore(initialState: .init(windows: rows))
+        var presence: [WindowID: WindowPresence] = [1: .present, 2: .unknown, 3: .present, 4: .present,
+                                                     5: .present, 6: .present, 7: .present]
+        var result = WindowEnumerator.AppEnumerationResult(pid: pid, windows: [rows[7]], handles: [:],
+            suppressedWindows: [], suppressionIsComplete: true, failure: nil)
+        store.apply(result, presence: &presence, unassigned: { _ in true })
+        #expect(store.snapshot().windows.count == 8)
+        result.tabbedWindowIDs = [8]
+        result.hasUnresolvedWindows = true
+        store.apply(result, presence: &presence, unassigned: { _ in true })
+        #expect(store.snapshot().windows.count == 8)
+        result.hasUnresolvedWindows = false
+        store.recordMinimized(3, isMinimized: true)
+        try #require(store.beginAudit())
+        defer { store.finishAudit() }
+        store.reduceFocusChange(to: 4)
+        store.recordMinimized(5, isMinimized: false)
+        store.apply(result, presence: &presence, unassigned: { $0 != 6 })
+        store.applySurfaceMetadata(layerSnapshot: .init(switchableWindows: [7: pid], onScreenWindowIDs: [7]),
+            screenWindows: [], presence: presence, capturedMembershipEpochs: [:],
+            restrictToPreviousDesktop: true, membership: { _ in nil })
+        #expect(Set(store.snapshot().windows.map(\.id)) == [2, 3, 4, 5, 6, 7, 8])
+        store.reduceFocusChange(to: 1)
+        #expect(store.snapshot().windows.first?.id == 1)
+        #expect(store.snapshot().windows.count == 8)
+    }
+
+    @Test func inactiveTabCanRejoinAnotherDesktopAndDoesNotAffectReusedIDs() {
+        let pid: ProcessID = 420001
+        let old = window(1, pid: pid), active = window(2, pid: pid)
+        let store = WindowStore(initialState: .init(windows: [old, active]))
+        let tabs = WindowEnumerator.AppEnumerationResult(pid: pid, windows: [active], handles: [:],
+            suppressedWindows: [], suppressionIsComplete: true, failure: nil, tabbedWindowIDs: [2])
+        var presence: [WindowID: WindowPresence] = [1: .present]
+        store.recordHidden(pid: pid, isHidden: true)
+        store.apply(tabs, presence: &presence, unassigned: { _ in true })
+        #expect(store.snapshot().windows.count == 2)
+        store.recordHidden(pid: pid, isHidden: false)
+        store.apply(tabs, presence: &presence, unassigned: { _ in true })
+        #expect(store.snapshot().windows.map(\.id) == [2])
+        store.applySurfaceMetadata(layerSnapshot: nil, screenWindows: [], presence: presence,
+            capturedMembershipEpochs: [:], restrictToPreviousDesktop: false,
+            membership: { id in id == 1 ? (false, false, false) : nil })
+        #expect(store.snapshot().windows.map(\.id) == [1, 2])
+        #expect(store.snapshot().windows.first?.isOnCurrentSpace == false)
+        store.apply(tabs, presence: &presence, unassigned: { _ in true })
+        let replacement = window(1, pid: pid + 1)
+        store.apply(.init(pid: replacement.pid, windows: [replacement], handles: [:], suppressedWindows: [],
+            suppressionIsComplete: true, failure: nil), presence: &presence)
+        #expect(store.closeTargets(for: .pid(replacement.pid)) == [WindowCloseTarget(replacement)])
+        #expect(store.snapshot().windows.contains(replacement))
+    }
+
+    @Test func staleCloseMenuCannotCloseAWindowThatBecameAnInactiveTab() async throws {
+        final class TestWindow: NSWindow {
+            var closeCalls = 0
+            override func performClose(_ sender: Any?) { closeCalls += 1 }
+        }
+        let local = TestWindow(contentRect: .init(x: 0, y: 0, width: 160, height: 120),
+                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        local.isReleasedWhenClosed = false
+        defer { local.close() }
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let original = window(try #require(WindowID(exactly: local.windowNumber)), pid: pid)
+        let store = WindowStore(initialState: .init(windows: [original]))
+        let menu = store.closeTargets(for: .pid(pid))
+        try #require(menu == [WindowCloseTarget(original)])
+        var presence: [WindowID: WindowPresence] = [original.id: .present]
+        let selected = window(original.id + 1, pid: pid)
+        store.apply(.init(pid: pid, windows: [selected], handles: [:], suppressedWindows: [],
+            suppressionIsComplete: true, failure: nil, tabbedWindowIDs: [selected.id]),
+            presence: &presence, unassigned: { _ in true })
+        await store.requestClose(menu)
+        #expect(local.closeCalls == 0)
+        store.reduceFocusChange(to: original.id)
+        await store.requestClose(menu)
+        #expect(local.closeCalls == 1)
     }
 
     private func window(
