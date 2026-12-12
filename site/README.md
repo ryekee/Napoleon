@@ -58,8 +58,9 @@ Use the next/previous buttons, arrow keys within the window list, or click a car
 In Apps mode, “Within app” cycles the selected stack. Escape clears search when
 the search field is focused, or returns focus to search from a card. ⌘Tab and ⌘`
 remain macOS shortcuts and are not intercepted. Sample data stays in memory and
-resets on reload. No third-party scripts, telemetry, browser storage or runtime
-API requests. Reduced-motion preferences disable transitions.
+resets on reload. The demo code does not persist sample data or send search queries.
+Check the shared page template separately for site-wide scripts. Reduced-motion
+preferences disable transitions.
 
 ## Verification
 

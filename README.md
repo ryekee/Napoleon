@@ -127,9 +127,11 @@ xcodebuild -project Napoleon.xcodeproj -scheme Napoleon -destination 'platform=m
 ```
 
 `NapoleonCore` contains window filtering, ordering, selection, and registry logic.
-Automated tests cover these rules and parts of the app layer. Accessibility, capture,
-hotkeys, and Spaces also need checks in a running app; see the
-[manual test matrix](docs/test-matrix.md).
+Automated tests cover these rules and parts of the app layer. In the running app,
+check Accessibility and Screen Recording separately. Verify that the shortcut opens
+the switcher, Escape cancels, and releasing the modifier focuses the selected window.
+Check previews with and without capture access, then repeat on another Space and
+from a full-screen app.
 
 For signed distribution builds and notarization, see [RELEASING.md](RELEASING.md).
 Packaging does not publish a GitHub Release.
