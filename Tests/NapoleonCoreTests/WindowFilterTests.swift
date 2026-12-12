@@ -21,7 +21,8 @@ import Testing
         #expect(WindowFilter.apply(ws, mode: .allWindows, scope: .init(includeOtherSpaces: true)).map(\.id) == [1, 2])
     }
     @Test func searchMatchesPinyin() {
-        let m = WindowInfo(id: 1, pid: 1, appName: "备忘录", appBundleID: nil, title: "购物清单", pinyinTitle: "gouwu qingdan")
+        let m = WindowInfo(id: 1, pid: 1, appName: "备忘录", appBundleID: nil, title: "购物清单", pinyinTitle: "gou wu qing dan\ngouwuqingdan")
+        #expect(WindowFilter.search([m], query: "gou wu").map(\.id) == [1])
         #expect(WindowFilter.search([m], query: "gouwu").map(\.id) == [1])
     }
 
@@ -42,7 +43,7 @@ import Testing
 
     @Test func searchIgnoresPinyinWhenDisabled() {
         // 设置项「拼音匹配中文名称」关掉后拼音不参与匹配——但 App 名/标题本身照常能搜。
-        let m = WindowInfo(id: 1, pid: 1, appName: "备忘录", appBundleID: nil, title: "购物清单", pinyinTitle: "gouwu qingdan")
+        let m = WindowInfo(id: 1, pid: 1, appName: "备忘录", appBundleID: nil, title: "购物清单", pinyinTitle: "gou wu qing dan\ngouwuqingdan")
         #expect(WindowFilter.search([m], query: "gouwu", includePinyin: false).isEmpty)
         #expect(WindowFilter.search([m], query: "购物", includePinyin: false).map(\.id) == [1])
     }
