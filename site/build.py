@@ -132,8 +132,14 @@ def build(origin=""):
     latest = releases[0]
     if OUT.exists():
         shutil.rmtree(OUT)
-    (OUT / "assets").mkdir(parents=True)
-    shutil.copytree(ROOT / "assets", OUT / "assets", dirs_exist_ok=True)
+
+    def inlined_icons(directory, names):
+        # icon() embeds the SVGs in HTML. Keep the license and any non-inline assets.
+        if Path(directory) == ROOT / "assets/icons":
+            return {name + ".svg" for name in ICON_FILES.values()}
+        return set()
+
+    shutil.copytree(ROOT / "assets", OUT / "assets", ignore=inlined_icons)
     for file in ('style.css', 'site.js', 'demo.js'):
         shutil.copyfile(ROOT / file, OUT / "assets" / file)
 
