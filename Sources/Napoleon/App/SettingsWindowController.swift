@@ -35,9 +35,12 @@ final class SettingsWindowController: NSObject, NSToolbarDelegate, NSWindowDeleg
     /// 这段空窗期里窗口仍在列表中且句柄仍然有效，被选中就会把 Napoleon 提到一个不存在的窗口上。
     var onVisibilityChanged: ((_ visible: Bool, _ closingWindowID: WindowID?) -> Void)?
 
-    var onPermissionsVisibilityChanged: ((Bool) -> Void)?
+    var onPermissionsVisibilityChanged: ((Bool, PermissionsManager.Surface) -> Void)?
 
     private var window: NSWindow?
+    private var guide: NSWindow?
+    private var guideShowsPermissions = false
+    private var onGuideDismissed: (() -> Void)?
     private var hostingView: NSHostingView<AnyView>?
     private var cancellables: Set<AnyCancellable> = []
 
@@ -60,7 +63,7 @@ final class SettingsWindowController: NSObject, NSToolbarDelegate, NSWindowDeleg
             .store(in: &cancellables)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification, object: NSApp)
             .sink { [weak self] _ in
-                guard let self, let window, window.isVisible, !window.isMiniaturized else { return }
+                guard let self, hasVisibleWindow() else { return }
                 applyActivationPolicy(settingsVisible: true)
             }
             .store(in: &cancellables)
@@ -74,11 +77,55 @@ final class SettingsWindowController: NSObject, NSToolbarDelegate, NSWindowDeleg
         if window == nil {
             buildWindow()
         }
+        if let window { present(window) }
+    }
+
+    /// 引导和设置共享激活策略与窗口登记。引导关闭后释放示例和输入内容。
+    func showGuide(step: OnboardingStep, settings: SettingsStore, permissions: PermissionsManager) {
+        if let guide {
+            present(guide)
+            return
+        }
+        let panel = NSWindow(
+            contentRect: NSRect(origin: .zero, size: OnboardingView.size),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered, defer: false
+        )
+        panel.title = String(localized: "Welcome to Napoleon")
+        panel.titlebarAppearsTransparent = true
+        panel.titleVisibility = .hidden
+        panel.isReleasedWhenClosed = false
+        panel.isMovableByWindowBackground = true
+        panel.tabbingMode = .disallowed
+        panel.delegate = self
+        guide = panel
+        onGuideDismissed = { settings.dismissGuide() }
+        let view = OnboardingView(
+            step: step, settings: settings, permissions: permissions,
+            onPermissionPage: { [weak self, weak panel] visible in
+                guard let self, let panel, panel === guide else { return }
+                guideShowsPermissions = visible
+                updatePermissionsVisibility()
+            },
+            close: { [weak panel] in panel?.performClose(nil) }
+        )
+        let hosting = NSHostingView(rootView: view)
+        hosting.safeAreaRegions = []
+        panel.contentView = hosting
+        panel.center()
+        present(panel)
+    }
+
+    private func hasVisibleWindow(excluding other: NSWindow? = nil) -> Bool {
+        [window, guide].compactMap { $0 }.contains { $0 !== other && $0.isVisible && !$0.isMiniaturized }
+    }
+
+    private func present(_ panel: NSWindow) {
         // 先切策略再激活：`.regular` 之后这个进程才算「有前台身份」的普通 App，激活与置前才
         // 按常规窗口的方式生效。
         applyActivationPolicy(settingsVisible: true)
         NSApp.activate(ignoringOtherApps: true)   // accessory App 自我激活是允许的
-        window?.makeKeyAndOrderFront(nil)
+        panel.makeKeyAndOrderFront(nil)
         onVisibilityChanged?(true, nil)
         updatePermissionsVisibility()
     }
@@ -122,12 +169,21 @@ final class SettingsWindowController: NSObject, NSToolbarDelegate, NSWindowDeleg
     // MARK: - NSWindowDelegate
 
     func windowWillClose(_ notification: Notification) {
-        applyActivationPolicy(settingsVisible: false)
+        guard let closing = notification.object as? NSWindow else { return }
+        applyActivationPolicy(settingsVisible: NSApp.isActive && hasVisibleWindow(excluding: closing))
         // 把 `CGWindowID` 一起交出去，让调用方同步摘掉它——只请求刷新会留下 200ms 的幽灵窗口，
         // 见 `onVisibilityChanged` 的文档。`windowNumber` 在窗口关闭前取，关闭后就取不到了。
-        let closingID = window.flatMap { WindowID(exactly: $0.windowNumber) }
+        let closingID = WindowID(exactly: closing.windowNumber)
         onVisibilityChanged?(false, closingID)
-        onPermissionsVisibilityChanged?(false)
+        if closing === guide {
+            guide = nil
+            guideShowsPermissions = false
+            onPermissionsVisibilityChanged?(false, .onboarding)
+            onGuideDismissed?()
+            onGuideDismissed = nil
+        } else {
+            onPermissionsVisibilityChanged?(false, .permissions)
+        }
     }
 
     /// 设置窗口成为前台（菜单栏打开、Dock 点击、或从切换器切回来）——提升为 `.regular` 拿回
@@ -142,12 +198,14 @@ final class SettingsWindowController: NSObject, NSToolbarDelegate, NSWindowDeleg
     }
 
     private func updatePermissionsVisibility() {
-        let visible = window?.occlusionState.contains(.visible) == true
-        onPermissionsVisibilityChanged?(visible && navigation.tab == .permissions)
+        let visible = window?.isVisible == true && window?.occlusionState.contains(.visible) == true
+        onPermissionsVisibilityChanged?(visible && navigation.tab == .permissions, .permissions)
+        let guiding = guide?.isVisible == true && guide?.occlusionState.contains(.visible) == true
+        onPermissionsVisibilityChanged?(guiding && guideShowsPermissions, .onboarding)
     }
 
     func windowDidMiniaturize(_ notification: Notification) {
-        applyActivationPolicy(settingsVisible: false)
+        applyActivationPolicy(settingsVisible: NSApp.isActive && hasVisibleWindow(excluding: window))
     }
 
 

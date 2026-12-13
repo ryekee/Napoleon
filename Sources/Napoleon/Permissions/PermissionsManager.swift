@@ -9,7 +9,7 @@ import os
 final class PermissionsManager: ObservableObject {
     private static let logger = Logger(subsystem: "com.napoleon.Napoleon", category: "PermissionsManager")
 
-    enum Surface { case menu, permissions }
+    enum Surface { case menu, permissions, onboarding }
     typealias Access = (accessibility: Bool, screenRecording: Bool)
 
     @Published private(set) var accessibilityTrusted: Bool
@@ -18,6 +18,7 @@ final class PermissionsManager: ObservableObject {
     var canSwitch: Bool { accessibilityTrusted && hotkeyState == .running }
     var isPolling: Bool { pollTimer != nil }
     var isMenuVisible: Bool { visible.contains(.menu) }
+    var onPreviewsGranted: (() -> Void)?
 
     private let checkAccess: () -> Access
     private var updateAccess: ((Bool) -> Void)?
@@ -60,7 +61,7 @@ final class PermissionsManager: ObservableObject {
     func setVisible(_ isVisible: Bool, for surface: Surface) {
         if isVisible {
             guard visible.insert(surface).inserted else { return }
-            if surface == .permissions {
+            if surface != .menu {
                 refresh()
                 return
             }
@@ -79,6 +80,10 @@ final class PermissionsManager: ObservableObject {
         }
         if access.screenRecording != screenRecordingGranted {
             screenRecordingGranted = access.screenRecording
+            // 已在运行的窗口服务立即刷新预览映射。首次启动时由 start() 完成枚举。
+            if screenRecordingGranted && accessibilityTrusted && !changed {
+                onPreviewsGranted?()
+            }
             Self.logger.notice("Screen Recording changed: \(access.screenRecording, privacy: .public)")
         }
         if changed || (retryUnavailable && (hotkeyState == .stopped || hotkeyState == .unavailable)) {
@@ -103,6 +108,13 @@ final class PermissionsManager: ObservableObject {
     }
 
     // MARK: - 跳转系统设置
+
+    /// 仅在用户主动请求时让系统登记 Napoleon。系统弹窗异步返回，实际结果以 refresh 为准。
+    func requestAccessibilityAccess() {
+        let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
+        refresh()
+    }
 
     /// 打开「隐私与安全性 › 辅助功能」。用 `x-apple.systempreferences:` scheme——从 Ventura 起
     /// 这是官方支持的深链方式（旧的 `Security` prefPane 路径在新系统上会打不开或落到错误面板）。

@@ -17,17 +17,20 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let permissions: PermissionsManager
     private let settings: SettingsStore
     private let onOpenSettings: () -> Void
+    private let onOpenGuide: () -> Void
 
     private var cancellables: Set<AnyCancellable> = []
 
     init(
         permissions: PermissionsManager,
         settings: SettingsStore,
-        onOpenSettings: @escaping () -> Void
+        onOpenSettings: @escaping () -> Void,
+        onOpenGuide: @escaping () -> Void
     ) {
         self.permissions = permissions
         self.settings = settings
         self.onOpenSettings = onOpenSettings
+        self.onOpenGuide = onOpenGuide
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
 
@@ -112,7 +115,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             menu.addItem(.separator())
         } else if !permissions.screenRecordingGranted {
             menu.addItem(actionItem(
-                title: String(localized: "⚠️ Screen Recording permission required (thumbnails)…"),
+                title: String(localized: "Enable Window Previews…"),
                 action: #selector(openScreenRecordingSettings)
             ))
             menu.addItem(.separator())
@@ -140,6 +143,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         )
         settingsItem.keyEquivalent = ","
         menu.addItem(settingsItem)
+        menu.addItem(actionItem(title: String(localized: "Quick Start…"), action: #selector(openGuide)))
 
         menu.addItem(.separator())
 
@@ -190,6 +194,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func openSettings() {
         onOpenSettings()
+    }
+
+    @objc private func openGuide() {
+        onOpenGuide()
     }
 
     @objc private func quit() {

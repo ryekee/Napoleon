@@ -4,12 +4,17 @@ import CoreGraphics
 extension Chord {
     /// 形如 "⌘⇧A"、"⌘Tab"。修饰键用符号前缀，主键用当前键盘布局的字符（特殊键给可读名）。
     var displayString: String {
+        modifierDisplayString + keyDisplayString
+    }
+
+    var keyDisplayString: String { Chord.keyName(for: keyCode) }
+
+    var modifierDisplayString: String {
         var result = ""
         if modifiers & UInt(CGEventFlags.maskControl.rawValue) != 0 { result += "⌃" }
         if modifiers & UInt(CGEventFlags.maskAlternate.rawValue) != 0 { result += "⌥" }
         if modifiers & UInt(CGEventFlags.maskShift.rawValue) != 0 { result += "⇧" }
         if modifiers & UInt(CGEventFlags.maskCommand.rawValue) != 0 { result += "⌘" }
-        result += Chord.keyName(for: keyCode)
         return result
     }
 

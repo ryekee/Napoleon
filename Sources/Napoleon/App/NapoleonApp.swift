@@ -43,6 +43,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppServices.shared.start()
     }
 
+    /// 用户稍后从 Finder 重新打开未完成授权的菜单栏应用时，给出明确的入口。
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !flag, !AppServices.shared.permissions.canSwitch else { return true }
+        AppServices.shared.showGuide(.permissions)
+        return false
+    }
+
     /// 主菜单「设置…」（⌘,）的目标——不设 target 的菜单项经响应者链走到 App delegate。
     ///
     /// 菜单动作一定在主线程派发，但 `@objc` 方法本身不带 actor 隔离信息，用

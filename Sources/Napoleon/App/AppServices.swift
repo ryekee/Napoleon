@@ -107,6 +107,9 @@ final class AppServices {
             permissions?.refresh(retryUnavailable: true)
         }
         inputSafetyMonitor.startObserving()
+        permissions.onPreviewsGranted = { [weak windowStore] in
+            windowStore?.requestRefresh()
+        }
         permissions.start { [weak self] trusted in
             guard let self else { return }
             if trusted {
@@ -150,16 +153,24 @@ final class AppServices {
             }
             self.windowStore.requestRefresh()
         }
-        settingsWindow.onPermissionsVisibilityChanged = { [weak permissions] visible in
-            permissions?.setVisible(visible, for: .permissions)
+        settingsWindow.onPermissionsVisibilityChanged = { [weak permissions] visible, surface in
+            permissions?.setVisible(visible, for: surface)
         }
         self.settingsWindow = settingsWindow
 
         menuBar = MenuBarController(
             permissions: permissions,
             settings: settings,
-            onOpenSettings: { settingsWindow.show() }
+            onOpenSettings: { settingsWindow.show() },
+            onOpenGuide: { [weak self] in self?.showGuide() }
         )
+        if let step = settings.initialGuideStep(accessibilityTrusted: permissions.accessibilityTrusted) {
+            showGuide(step)
+        }
+    }
+
+    func showGuide(_ step: OnboardingStep = .welcome) {
+        settingsWindow?.showGuide(step: step, settings: settings, permissions: permissions)
     }
 
     /// 打开设置窗口。菜单栏菜单与主菜单的 ⌘, 都走这里；`start()` 之前调用是 no-op

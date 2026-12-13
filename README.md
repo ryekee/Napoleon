@@ -17,8 +17,10 @@ without showing the overlay.
 
 1. Download the DMG from [the latest release](https://github.com/ryekee/Napoleon/releases/latest).
 2. Open it and drag Napoleon into Applications.
-3. Launch Napoleon and grant **Accessibility** access in System Settings → Privacy & Security.
-4. Enable **Screen Recording** if you want window previews. Without it, Napoleon uses app icons.
+3. Open Napoleon. Try searching the sample windows, then grant **Accessibility** access in System Settings → Privacy & Security.
+4. Enable **Screen Recording** for previews or continue with app icons. Follow the shortcut shown to switch windows.
+
+To revisit the guide, click Napoleon in the menu bar and choose **Quick Start…**.
 
 Requires **macOS 14 Sonoma or later**. The release DMG supports Apple Silicon
 and Intel, uses Developer ID signing, and is notarized by Apple.

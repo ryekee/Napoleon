@@ -61,7 +61,7 @@ enum WindowFocuser {
         }
 
         // 4. 激活所属 App——跨 Space / 全屏跳转靠这步 + 前面的 raise 触发（Spike 2 验证）。
-        let success = activateApp(pid: pid)
+        let success = activateApp(pid: pid, windowID: windowID)
 
         // 5. Minimized 异步动画兜底：第 1 步只是发起了解最小化，系统用一个异步动画完成它，
         // 上面第 2/3 步的 AXRaise/AXMain 有可能在动画结束前就已经跑完、对仍处于视觉最小化
@@ -86,8 +86,8 @@ enum WindowFocuser {
     /// 与 `focus` 同样的成功判据：`activate()` 为 `true`，或该 App 本来就/最终已经是前台
     /// （`app.isActive`），都算成功；App 已退出则返回 `false`。
     @discardableResult
-    static func focusApp(pid: ProcessID) -> Bool {
-        activateApp(pid: pid)
+    static func focusApp(pid: ProcessID, windowID: WindowID) -> Bool {
+        activateApp(pid: pid, windowID: windowID)
     }
 
     // MARK: - Activation
@@ -110,14 +110,18 @@ enum WindowFocuser {
     /// （很常见——比如同一个 App 内用 Cmd+` 循环窗口），`activate()` 经常返回 `false`，即使
     /// raise/AXMain 已经生效、窗口确实前置成功。所以只要 `activate()` 返回 true，**或者**该 App
     /// 本来就已经/最终是前台（`app.isActive`），就算成功；两者都不满足才是真失败。
-    private static func activateApp(pid: ProcessID) -> Bool {
+    private static func activateApp(pid: ProcessID, windowID: WindowID) -> Bool {
         guard pid != NSRunningApplication.ownProcessID else {
             // 窗口级前置必须自己补：`SelfFrontProcess` 传的 windowID 是 0，它只把**进程**提到
             // 前台，既不抬升任何窗口、也不触发 Space 跳转。走 `focusApp`（跨 Space/全屏、没有
             // AX 句柄）这条路时前面没有任何 AXRaise，少了这一步就是「选了没反应」：进程到了
             // 前台，屏幕还停在原来的 Space 上。同进程不必绕 AX，直接拿 NSWindow 更准也更快。
             // 浮层是 `canBecomeMain == false` 的非激活面板，天然被这个条件排除掉。
-            NSApp.windows.first { $0.isVisible && $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
+            // 设置和引导可同时存在。目标已关闭时不能改为激活另一扇窗口。
+            guard let local = NSApp.window(withWindowNumber: Int(windowID)),
+                  local.canBecomeMain, local.isVisible || local.isMiniaturized else { return false }
+            if local.isMiniaturized { local.deminiaturize(nil) }
+            local.makeKeyAndOrderFront(nil)
 
             // 自我激活：公开 API 在 macOS 14+ 协作式激活下全部失效（实测见 `SelfFrontProcess`
             // 与 `spikes/frontprocess`），走私有 SkyLight 调用；符号缺失时退回公开 API——

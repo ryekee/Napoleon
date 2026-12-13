@@ -130,6 +130,7 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     private let defaults: UserDefaults
 
     private enum Key: String {
+        case guide = "napoleon.quickStart"
         case allWindowsChord = "napoleon.allWindowsChord"
         case currentAppChord = "napoleon.currentAppChord"
         case scopeIncludeOtherSpaces = "napoleon.scope.includeOtherSpaces"
@@ -143,6 +144,27 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
         case cardSize = "napoleon.cardSize"
         case followSystemAppearance = "napoleon.followSystemAppearance"
         case appLanguage = "napoleon.appLanguage"
+    }
+
+    /// 老版本没有引导记录。已授权的用户直接沿用原来的静默启动行为。
+    func initialGuideStep(accessibilityTrusted: Bool) -> OnboardingStep? {
+        if let state = defaults.string(forKey: Key.guide.rawValue) {
+            return state == OnboardingStep.permissions.rawValue ? .permissions : nil
+        }
+        guard !accessibilityTrusted else {
+            dismissGuide()
+            return nil
+        }
+        return .welcome
+    }
+
+    /// 在 macOS 要求退出并重新打开时继续设置，手动关闭引导则不再自动弹出。
+    func resumeGuideAfterRestart() {
+        defaults.set(OnboardingStep.permissions.rawValue, forKey: Key.guide.rawValue)
+    }
+
+    func dismissGuide() {
+        defaults.set("dismissed", forKey: Key.guide.rawValue)
     }
 
     static let defaultAllWindowsChord = Chord(keyCode: 48, modifiers: UInt(CGEventFlags.maskCommand.rawValue))
