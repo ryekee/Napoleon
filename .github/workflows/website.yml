@@ -37,6 +37,8 @@ jobs:
           python3 site/test_releases.py
           python3 site/build.py --origin https://napoleon.ryekee.workers.dev
           python3 site/check.py
+      - name: Verify GA4 in generated pages
+        run: python3 scripts/check_ga4.py site/dist
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'

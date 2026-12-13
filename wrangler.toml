@@ -3,6 +3,9 @@ name = "napoleon"
 compatibility_date = "2026-10-26"
 workers_dev = true
 
+[build]
+command = "python3 scripts/check_ga4.py site/dist"
+
 [assets]
 directory = "./site/dist"
 not_found_handling = "404-page"
