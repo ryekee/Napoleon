@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs><linearGradient id="recess" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b0908"/><stop offset=".53" stop-color="#211b17"/><stop offset="1" stop-color="#98918b"/></linearGradient>
+<linearGradient id="well" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#030201"/><stop offset=".71" stop-color="#171310"/><stop offset="1" stop-color="#090705"/></linearGradient>
+<linearGradient id="brass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#44210a"/><stop offset=".09" stop-color="#c88832"/><stop offset=".23" stop-color="#ffe79b"/><stop offset=".36" stop-color="#fff1b0"/><stop offset=".52" stop-color="#e5a344"/><stop offset=".8" stop-color="#b67521"/><stop offset=".95" stop-color="#70400b"/><stop offset="1" stop-color="#391b04"/></linearGradient>
+<linearGradient id="knurl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#321802"/><stop offset=".2" stop-color="#885019"/><stop offset=".4" stop-color="#e2a34a"/><stop offset=".6" stop-color="#ffda80"/><stop offset=".8" stop-color="#a36017"/><stop offset="1" stop-color="#351a03"/></linearGradient>
+</defs>
+<rect x="292" y="838" width="440" height="133" rx="66" fill="url(#recess)" opacity="1"/>
+<rect x="296" y="843" width="432" height="123" rx="61" fill="url(#well)" opacity="1"/>
+<rect x="344" y="852" width="336" height="109" rx="16" fill="url(#brass)" opacity="1"/>
+<rect x="369" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="375" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+<rect x="388" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="394" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+<rect x="407" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="413" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+<rect x="426" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="432" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+<rect x="445" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="451" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+<rect x="464" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="470" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+<rect x="483" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="489" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+<rect x="502" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="508" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+<rect x="521" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="527" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+<rect x="540" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="546" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+<rect x="559" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="565" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+<rect x="578" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="584" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+<rect x="597" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="603" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+<rect x="616" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="622" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+<rect x="635" y="852" width="19" height="109" rx="9" fill="url(#knurl)" opacity="0.68"/>
+<rect x="641" y="864" width="5" height="31" rx="2.5" fill="#fffacc" opacity="0.78"/>
+</svg>

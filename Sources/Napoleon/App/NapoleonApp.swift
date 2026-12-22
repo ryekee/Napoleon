@@ -2,11 +2,7 @@ import AppKit
 
 /// 进程入口。
 ///
-/// **为什么是 AppKit 而不是 SwiftUI `App`**：菜单栏图标需要「点击态」（菜单展开时换成
-/// `command.square.fill`），SwiftUI 的 `MenuBarExtra` 没有暴露菜单开合状态，只能用
-/// `NSStatusItem` + `NSMenuDelegate`（见 `MenuBarController`）。菜单栏一旦自己管，App 里就
-/// 不再需要任何 SwiftUI `Scene`——设置窗口也改为自己托管同一份 `SettingsView`
-/// （见 `SettingsWindowController`）。SwiftUI 仍然是设置界面的实现，只是不再负责 App 骨架。
+/// 菜单栏由 MenuBarController 管理，设置窗口由 SettingsWindowController 托管 SwiftUI 视图。
 ///
 /// 显式写 `main()`（而不是 `@NSApplicationMain`）是为了让启动顺序一目了然：建 App → 装
 /// delegate → 定活动策略 → run。`.accessory` 与 Info.plist 的 `LSUIElement` 一致：无 Dock

@@ -2,12 +2,6 @@ import AppKit
 import Combine
 
 /// 菜单栏图标与菜单。
-///
-/// **为什么用 `NSStatusItem` 而不是 SwiftUI 的 `MenuBarExtra`**：需求是图标有「点击态」
-/// （菜单展开时用 `command.square.fill`）。`MenuBarExtra` 没有暴露菜单开合状态，做不到；
-/// `NSStatusItem` + `NSMenuDelegate` 的 `menuWillOpen`/`menuDidClose` 正好是这个信号。
-/// 顺带解决了 `SettingsLink`/`TapGesture` 在菜单跟踪循环里不保证派发的问题——现在「设置…」
-/// 是普通的 `NSMenuItem` action，行为确定。
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
     /// 缺权限时的警示图标点数（SF Symbol 需要显式给尺寸；自定义模板图的尺寸已经烘进资产里）。
@@ -60,14 +54,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     // MARK: - 图标
 
-    /// 两态：缺关键权限 → 警示三角；平时 → Napoleon 剪影（`MenuBarIcon` 资产，模板图）。
-    ///
-    /// **点击态由系统负责**：模板图在状态项被高亮（菜单展开）时会被 AppKit 自动反色并加上高亮
-    /// 底，这本身就是清晰的按下反馈。之前用 `command.square` / `command.square.fill` 手动切两张
-    /// 图，是因为 SF Symbol 的实心/空心变体天然成对；换成实心剪影后不存在「空心版」，再手动切
-    /// 图既没有意义也会跟系统高亮打架，所以交回给系统。
-    ///
-    /// 权限警示优先——App 此时根本不能工作，这个信息比外观重要得多。
+    /// 平时显示 N4 双角帽模板，由 AppKit 处理菜单高亮。无法切换窗口时优先显示警示。
     private func updateIcon() {
         guard permissions.canSwitch else {
             let configuration = NSImage.SymbolConfiguration(pointSize: Self.symbolPointSize, weight: .regular)

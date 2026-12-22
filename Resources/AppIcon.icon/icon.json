@@ -1,0 +1,129 @@
+{
+  "color-space-for-untagged-svg-colors": "display-p3",
+  "groups": [
+    {
+      "name": "Slide viewer",
+      "lighting": "combined",
+      "position": {
+        "scale": 1,
+        "translation-in-points": [
+          0,
+          0
+        ]
+      },
+      "specular": false,
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "layers": [
+        {
+          "name": "Thumbwheel",
+          "image-name": "05-Thumbwheel.svg",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "glass": false
+        },
+        {
+          "name": "Bicorne",
+          "image-name": "04-Bicorne.svg",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "glass": false
+        },
+        {
+          "name": "Selected",
+          "image-name": "03-Selected.svg",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "glass": false
+        },
+        {
+          "name": "Previous",
+          "image-name": "02-Previous.svg",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "glass": false
+        },
+        {
+          "name": "Aperture",
+          "image-name": "01-Aperture.svg",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              0,
+              0
+            ]
+          },
+          "glass": false
+        }
+      ]
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  },
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "extended-srgb:0.282353,0.278431,0.294118,1",
+          "extended-srgb:0.105882,0.098039,0.105882,1"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.12,
+            "y": 0.02
+          },
+          "stop": {
+            "x": 0.74,
+            "y": 1
+          }
+        }
+      }
+    },
+    {
+      "value": {
+        "linear-gradient": [
+          "extended-srgb:0.188235,0.184314,0.200000,1",
+          "extended-srgb:0.050980,0.047059,0.050980,1"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.12,
+            "y": 0.02
+          },
+          "stop": {
+            "x": 0.74,
+            "y": 1
+          }
+        }
+      },
+      "appearance": "dark"
+    }
+  ]
+}
