@@ -2,6 +2,7 @@
 """Build the complete static site offline with Python 3.9+."""
 
 import argparse
+from hashlib import sha256
 from html import escape
 import json
 from pathlib import Path
@@ -140,6 +141,10 @@ def build(origin=""):
         return set()
 
     shutil.copytree(ROOT / "assets", OUT / "assets", ignore=inlined_icons)
+    # Use a new URL when the artwork changes, keeping the original for cached pages.
+    icon_path = OUT / "assets/app-icon.png"
+    icon_name = f"app-icon-{sha256(icon_path.read_bytes()).hexdigest()[:12]}.png"
+    shutil.copyfile(icon_path, icon_path.with_name(icon_name))
     for file in ('style.css', 'site.js', 'demo.js'):
         shutil.copyfile(ROOT / file, OUT / "assets" / file)
 
@@ -161,6 +166,7 @@ def build(origin=""):
                 language_links.append(f'<a href="{href(other, page)}" lang="{other}" hreflang="{other}"{current}>{label}</a>')
             values.update({
                 'LANG': lang, 'LANG_SHORT': short, 'HOME': href(lang),
+                'APP_ICON': root + 'assets/' + icon_name,
                 'ASSETS': root + 'assets/', 'DOWNLOAD_URL': escape(latest['download']),
                 'FAQ_URL': href(lang, 'faqs'), 'CHANGELOG_URL': href(lang, 'changelog'),
                 'VERSION': latest['version'], 'SEO': '',

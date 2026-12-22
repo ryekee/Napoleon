@@ -26,7 +26,11 @@ Language changes preserve the current page type.
 - `site.js`: language-menu dismissal and keyboard behavior.
 - `releases.json`: an offline snapshot for local previews. CI refreshes it with
   `python3 site/sync_releases.py` before each deployment, without committing it.
-- `assets/`: existing Napoleon app icon, local Inter font, Phosphor icons and licenses.
+- `assets/`: Napoleon app icon, local Inter font, Phosphor icons and licenses.
+  When the app artwork changes, export the Release icon before publishing.
+  From the repository root, run
+  `sips -s format png -Z 256 build/release-dd/Build/Products/Release/Napoleon.app/Contents/Resources/AppIcon.icns --out site/assets/app-icon.png`.
+  The builder fingerprints this PNG for the navigation, download section, favicon and Apple touch icon.
 - `sync_fonts.py`: optional Inter subset refresh for added Latin characters.
 - `dist/`: generated deployable output, ignored by Git. Do not edit it directly.
 
