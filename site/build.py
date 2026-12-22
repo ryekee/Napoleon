@@ -142,9 +142,16 @@ def build(origin=""):
 
     shutil.copytree(ROOT / "assets", OUT / "assets", ignore=inlined_icons)
     # Use a new URL when the artwork changes, keeping the original for cached pages.
-    icon_path = OUT / "assets/app-icon.png"
-    icon_name = f"app-icon-{sha256(icon_path.read_bytes()).hexdigest()[:12]}.png"
-    shutil.copyfile(icon_path, icon_path.with_name(icon_name))
+    def fingerprint(filename):
+        path = OUT / "assets" / filename
+        digest = sha256(path.read_bytes()).hexdigest()[:12]
+        target = path.with_name(f"{path.stem}-{digest}{path.suffix}")
+        shutil.copyfile(path, target)
+        return target.name
+
+    icon_name = fingerprint("app-icon.png")
+    favicon_svg = fingerprint("favicon.svg")
+    favicon_png = fingerprint("favicon.png")
     for file in ('style.css', 'site.js', 'demo.js'):
         shutil.copyfile(ROOT / file, OUT / "assets" / file)
 
@@ -166,6 +173,8 @@ def build(origin=""):
                 language_links.append(f'<a href="{href(other, page)}" lang="{other}" hreflang="{other}"{current}>{label}</a>')
             values.update({
                 'LANG': lang, 'LANG_SHORT': short, 'HOME': href(lang),
+                'FAVICON_SVG': root + 'assets/' + favicon_svg,
+                'FAVICON_PNG': root + 'assets/' + favicon_png,
                 'APP_ICON': root + 'assets/' + icon_name,
                 'ASSETS': root + 'assets/', 'DOWNLOAD_URL': escape(latest['download']),
                 'FAQ_URL': href(lang, 'faqs'), 'CHANGELOG_URL': href(lang, 'changelog'),
