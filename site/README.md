@@ -86,7 +86,9 @@ These checks verify the website, not the native macOS app.
 
 ## Deploy
 
-Production: https://napoleon.ryekee.workers.dev/
+The public website is [ryekee.com/work/napoleon](https://ryekee.com/work/napoleon/). Use this address for links in GitHub and user documentation.
+
+The Cloudflare Worker endpoint is `https://napoleon.ryekee.workers.dev/`.
 
 `wrangler.toml` configures the `napoleon` Worker to serve the files in `site/dist/`.
 

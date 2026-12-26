@@ -10,9 +10,9 @@
 
 <p align="center">
   <strong><a href="https://github.com/ryekee/Napoleon/releases/latest">Download for macOS</a></strong> ·
-  <a href="https://napoleon.ryekee.workers.dev/">Try the interactive demo</a> ·
-  <a href="https://napoleon.ryekee.workers.dev/faqs/">FAQ</a> ·
-  <a href="https://napoleon.ryekee.workers.dev/changelog/">Changelog</a>
+  <a href="https://ryekee.com/work/napoleon/">Try the interactive demo</a> ·
+  <a href="https://ryekee.com/work/napoleon/faqs/">FAQ</a> ·
+  <a href="https://ryekee.com/work/napoleon/changelog/">Changelog</a>
 </p>
 
 <p align="center">
@@ -78,10 +78,10 @@ shortcut before the switcher appears. The default is 100 ms.
 
 Choose English, 简体中文, 繁體中文, or 日本語 in **Settings → General**.
 You can also read the website in
-[简体中文](https://napoleon.ryekee.workers.dev/zh-hans/),
-[繁體中文](https://napoleon.ryekee.workers.dev/zh-hant/),
-[日本語](https://napoleon.ryekee.workers.dev/ja/), and
-[Français](https://napoleon.ryekee.workers.dev/fr/).
+[简体中文](https://ryekee.com/work/napoleon/zh-hans/),
+[繁體中文](https://ryekee.com/work/napoleon/zh-hant/),
+[日本語](https://ryekee.com/work/napoleon/ja/), and
+[Français](https://ryekee.com/work/napoleon/fr/).
 
 ## Updates
 
