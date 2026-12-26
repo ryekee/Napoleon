@@ -184,6 +184,30 @@ enum SettingsKeycap {
     }
 }
 
+/// 快速入门和菜单栏的只读按键。保留键帽厚度，不加入按钮的焦点链。
+struct ShortcutKeycap: View {
+    enum Size { case compact, regular, large }
+
+    let key: String
+    let size: Size
+
+    var body: some View {
+        let large = size == .large
+        let compact = size == .compact
+        let scale: CGFloat = large ? 2 : 1
+        let shape = RoundedRectangle(cornerRadius: SettingsKeycap.radius * scale, style: .continuous)
+        Text(verbatim: key)
+            .font(.system(size: large ? 24 : 13, weight: .medium, design: .rounded))
+            .padding(.horizontal, large ? 16 : compact ? 4 : 7)
+            .frame(minWidth: large ? 60 : compact ? 21 : 26, minHeight: large ? 54 : SettingsKeycap.height)
+            .background {
+                shape.fill(SettingsKeycap.edge(active: false)).offset(y: SettingsKeycap.depth * scale)
+                shape.fill(SettingsPalette.surface)
+                shape.fill(SettingsKeycap.face(active: false))
+            }
+    }
+}
+
 /// 焦点绑定在控件上。键盘和鼠标共用同一套键面反馈。
 private struct SettingsControlFeedback<Style: ButtonStyle>: ViewModifier {
     var focus: FocusState<Bool>.Binding?

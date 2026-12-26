@@ -57,7 +57,7 @@ shasum -a 256 build/dist/Napoleon-<version>.dmg
 
 Sparkle 私钥存在发布 Mac 的登录钥匙串，账户名为 `com.napoleon.Napoleon`。`project.yml` 仅包含公钥。钥匙串首次提示时，允许 Sparkle 的 `generate_appcast` 和 `sign_update` 使用该条目。换机发布时迁移现有私钥，再运行打包脚本。
 
-旧版用户需先在「设置 → 关于」手动检查一次，或从 DMG 安装支持自动检查的版本。新版默认每天检查，菜单栏圆点表示有可用更新。点击菜单里的版本号可打开更新窗口。在「设置 → 关于」可改为自动下载并在退出时安装，也可以关闭自动检查。手动检查始终可用。
+旧版用户需先在「设置 → 关于」手动检查一次，或从 DMG 安装支持自动检查的版本。新版默认每天检查。点按菜单栏中的 Napoleon 可随时「检查更新」。图标旁的圆点表示有可用更新，点按「查看更新」可打开更新窗口。在「设置 → 关于」可改为自动下载并在退出时安装，也可以关闭自动检查。
 
 回归测试用本机临时 HTTP 服务和一次性密钥校验后台检查与更新窗口。运行 `xcodebuild -project Napoleon.xcodeproj -scheme Napoleon -destination 'platform=macOS' test`、`bash Tests/Release/package_release_test.sh` 和 `python3 -B Tests/Release/test_appcast_notes.py`。
 

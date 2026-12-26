@@ -1,19 +1,14 @@
 import AppKit
 import Combine
+import SwiftUI
 
-/// 菜单栏图标与菜单。
+/// AppKit 管理菜单栏位置和弹窗生命周期，内容直接观察设置、权限和更新状态。
 @MainActor
-final class MenuBarController: NSObject, NSMenuDelegate {
-    /// 缺权限时的警示图标点数（SF Symbol 需要显式给尺寸；自定义模板图的尺寸已经烘进资产里）。
+final class MenuBarController: NSObject, NSPopoverDelegate {
     private static let symbolPointSize: CGFloat = 15
-
-    private let updateChecker: UpdateChecker
-    private let statusItem: NSStatusItem
+    private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let popover = NSPopover()
     private let permissions: PermissionsManager
-    private let settings: SettingsStore
-    private let onOpenSettings: () -> Void
-    private let onOpenGuide: () -> Void
-
     private var cancellables: Set<AnyCancellable> = []
 
     init(
@@ -23,51 +18,63 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         onOpenSettings: @escaping () -> Void,
         onOpenGuide: @escaping () -> Void
     ) {
-        self.updateChecker = updateChecker
         self.permissions = permissions
-        self.settings = settings
-        self.onOpenSettings = onOpenSettings
-        self.onOpenGuide = onOpenGuide
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
 
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
-        statusItem.button?.toolTip = String(localized: "Napoleon — window switcher")
-
+        let host = NSHostingController(rootView: MenuBarView(
+            settings: settings, permissions: permissions, updateChecker: updateChecker,
+            dismiss: { [weak popover] in popover?.performClose(nil) },
+            onOpenSettings: onOpenSettings, onOpenGuide: onOpenGuide
+        ))
+        host.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = host
+        popover.behavior = .transient
+        popover.delegate = self
+        popover.animates = false
+        let button = statusItem.button
+        button?.toolTip = String(localized: "Napoleon — window switcher")
+        button?.target = self
+        button?.action = #selector(togglePopover(_:))
         updateIcon()
 
         updateChecker.$status
             .receive(on: DispatchQueue.main)
             .sink { [weak self] status in
-                guard let self else { return }
+                guard let button = self?.statusItem.button else { return }
                 if case .available = status {
-                    statusItem.button?.imagePosition = .imageLeading
-                    statusItem.button?.title = " •"
+                    button.imagePosition = .imageLeading
+                    button.title = " •"
                 } else {
-                    statusItem.button?.title = ""
-                    statusItem.button?.imagePosition = .imageOnly
+                    button.title = ""
+                    button.imagePosition = .imageOnly
                 }
-                if permissions.isMenuVisible, let menu = statusItem.menu { rebuildMenu(menu) }
             }
             .store(in: &cancellables)
 
-        // 权限状态变化要立刻反映到图标上（缺辅助功能时显示警示，见 `updateIcon`）。
-        // `PermissionsManager` 是 `ObservableObject`，`objectWillChange` 在属性**将要**变化时
-        // 触发，所以放到下一个 runloop tick 再读，读到的才是新值。
-        // 用 `DispatchQueue.main` 而不是 `RunLoop.main`：后者只在 `.default` 模式投递，菜单展开
-        // 期间（`eventTracking` 模式）不会送达——权限恰好在菜单开着时恢复，菜单里那行警示会消失
-        // 而图标上的警示三角要等菜单收起才换回来。`PermissionsManager` 的轮询 timer 出于同样的
-        // 原因挂在 `.common` 模式，这里保持一致。
         permissions.objectWillChange
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                updateIcon()
-                if permissions.isMenuVisible, let menu = statusItem.menu { rebuildMenu(menu) }
-            }
+            .sink { [weak self] _ in self?.updateIcon() }
             .store(in: &cancellables)
+    }
+
+    @objc private func togglePopover(_ button: NSStatusBarButton) {
+        if popover.isShown {
+            popover.performClose(nil)
+            return
+        }
+        permissions.refresh()
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+    }
+
+    func popoverDidShow(_ notification: Notification) {
+        statusItem.button?.highlight(true)
+        permissions.setVisible(true, for: .menu)
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        statusItem.button?.highlight(false)
+        permissions.setVisible(false, for: .menu)
     }
 
     // MARK: - 图标
@@ -89,132 +96,5 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         icon?.isTemplate = true
         icon?.accessibilityDescription = "Napoleon"
         statusItem.button?.image = icon
-    }
-
-    // MARK: - NSMenuDelegate
-
-    /// 每次展开前重建菜单——快捷键绑定、权限状态都可能已经变了，重建比维护增量更新简单可靠
-    /// （菜单只有几项，重建成本可以忽略）。
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        permissions.refresh()
-        rebuildMenu(menu)
-    }
-
-    private func rebuildMenu(_ menu: NSMenu) {
-        menu.removeAllItems()
-
-        if !permissions.accessibilityTrusted {
-            menu.addItem(actionItem(
-                title: String(localized: "⚠️ Accessibility permission required…"),
-                action: #selector(openAccessibilitySettings)
-            ))
-            menu.addItem(.separator())
-        } else if permissions.hotkeyState == .delayed {
-            menu.addItem(infoItem(String(localized: "Shortcuts are still starting. Restart Napoleon if this continues.")))
-            menu.addItem(.separator())
-        } else if permissions.hotkeyState == .unavailable {
-            menu.addItem(actionItem(
-                title: String(localized: "⚠️ Shortcuts unavailable. Retry"),
-                action: #selector(retryShortcuts)
-            ))
-            menu.addItem(.separator())
-        } else if !permissions.screenRecordingGranted {
-            menu.addItem(actionItem(
-                title: String(localized: "Enable Window Previews…"),
-                action: #selector(openScreenRecordingSettings)
-            ))
-            menu.addItem(.separator())
-        }
-
-        // 当前绑定一眼可见（菜单栏 App 最常被问的「我设的是什么键来着」）。信息项，不可点。
-        menu.addItem(infoItem(
-            String(
-                format: String(localized: "All windows: %@"),
-                settings.allWindowsChord.displayString
-            )
-        ))
-        menu.addItem(infoItem(
-            String(
-                format: String(localized: "Current app: %@"),
-                settings.currentAppChord.displayString
-            )
-        ))
-
-        menu.addItem(.separator())
-
-        if case .available(let version) = updateChecker.status {
-            menu.addItem(actionItem(title: String(localized: "Napoleon \(version) available"),
-                                    action: #selector(showUpdate)))
-        }
-
-        let settingsItem = actionItem(
-            title: String(localized: "Settings…"),
-            action: #selector(openSettings)
-        )
-        settingsItem.keyEquivalent = ","
-        menu.addItem(settingsItem)
-        menu.addItem(actionItem(title: String(localized: "Quick Start…"), action: #selector(openGuide)))
-
-        menu.addItem(.separator())
-
-        let quitItem = actionItem(
-            title: String(localized: "Quit Napoleon"),
-            action: #selector(quit)
-        )
-        quitItem.keyEquivalent = "q"
-        menu.addItem(quitItem)
-    }
-
-    func menuWillOpen(_ menu: NSMenu) {
-        permissions.setVisible(true, for: .menu)
-    }
-
-    func menuDidClose(_ menu: NSMenu) {
-        permissions.setVisible(false, for: .menu)
-    }
-
-    // MARK: - 菜单项构造
-
-    private func actionItem(title: String, action: Selector) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-        item.target = self
-        return item
-    }
-
-    /// 只读信息项：`action == nil` 会让 AppKit 自动把它画成灰色不可选。
-    private func infoItem(_ title: String) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.isEnabled = false
-        return item
-    }
-
-    // MARK: - Actions
-
-    @objc private func retryShortcuts() {
-        permissions.refresh(retryUnavailable: true)
-    }
-
-    @objc private func openAccessibilitySettings() {
-        permissions.openAccessibilitySettings()
-    }
-
-    @objc private func openScreenRecordingSettings() {
-        permissions.openScreenRecordingSettings()
-    }
-
-    @objc private func showUpdate() {
-        updateChecker.check()
-    }
-
-    @objc private func openSettings() {
-        onOpenSettings()
-    }
-
-    @objc private func openGuide() {
-        onOpenGuide()
-    }
-
-    @objc private func quit() {
-        NSApplication.shared.terminate(nil)
     }
 }

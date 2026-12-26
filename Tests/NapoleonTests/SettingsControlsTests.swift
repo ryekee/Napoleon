@@ -26,6 +26,24 @@ import Testing
         }
     }
 
+    @Test(arguments: ["en", "zh-Hans", "zh-Hant", "ja"])
+    func menuBarFitsAllModifiersAndANamedKeyOnOneLine(language: String) throws {
+        let domain = "NapoleonTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let settings = SettingsStore(defaults: defaults)
+        let permissions = PermissionsManager { (true, true) }
+        permissions.hotkeyState = .running
+        let menu = MenuBarView(
+            settings: settings, permissions: permissions, updateChecker: UpdateChecker(),
+            dismiss: {}, onOpenSettings: {}, onOpenGuide: {}
+        ).environment(\.locale, Locale(identifier: language))
+        let original = NSHostingView(rootView: menu).fittingSize
+        settings.allWindowsChord = Chord(keyCode: 49, modifiers: Chord.canonicalMask)
+        #expect(settings.allWindowsChord.keycapLabels == ["⌃", "⌥", "⇧", "⌘", "Space"])
+        #expect(NSHostingView(rootView: menu).fittingSize == original)
+    }
+
     @Test func recorderRemainsAccessibleAndResumesShortcutsOnRemoval() throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 50),
                               styleMask: .titled, backing: .buffered, defer: false)

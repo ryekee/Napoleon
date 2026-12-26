@@ -52,9 +52,7 @@ import Testing
     }
 
     @Test func settingsActionButtonsUseTheSameSizeAcrossLabels() {
-        let updateButton = NSHostingView(rootView: SettingsActionButton(width: SettingsKeycap.menuWidth, action: {}) {
-            Text("Check for Updates")
-        })
+        let updateButton = NSHostingView(rootView: UpdateCheckButton(checker: UpdateChecker(), identifierPrefix: "about"))
         let diagnosticsButton = NSHostingView(rootView: SettingsActionButton(width: SettingsKeycap.menuWidth, action: {}) {
             Text("Share data...")
         })

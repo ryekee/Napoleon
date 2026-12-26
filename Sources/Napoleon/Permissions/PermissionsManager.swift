@@ -17,7 +17,6 @@ final class PermissionsManager: ObservableObject {
     @Published var hotkeyState: HotkeyManager.State = .stopped
     var canSwitch: Bool { accessibilityTrusted && hotkeyState == .running }
     var isPolling: Bool { pollTimer != nil }
-    var isMenuVisible: Bool { visible.contains(.menu) }
     var onPreviewsGranted: (() -> Void)?
 
     private let checkAccess: () -> Access

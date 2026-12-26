@@ -9,6 +9,10 @@ extension Chord {
 
     var keyDisplayString: String { Chord.keyName(for: keyCode) }
 
+    var keycapLabels: [String] {
+        modifierDisplayString.map(String.init) + [keyDisplayString]
+    }
+
     var modifierDisplayString: String {
         var result = ""
         if modifiers & UInt(CGEventFlags.maskControl.rawValue) != 0 { result += "⌃" }

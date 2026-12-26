@@ -813,31 +813,31 @@
         }
       }
     },
-    "All windows: %@": {
+    "All windows": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "All windows: %@"
+            "value": "All windows"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "所有窗口：%@"
+            "value": "所有窗口"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "所有視窗：%@"
+            "value": "所有視窗"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "すべてのウインドウ：%@"
+            "value": "全ウインドウ"
           }
         }
       }
@@ -1335,31 +1335,31 @@
         }
       }
     },
-    "Current app: %@": {
+    "Current app": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Current app: %@"
+            "value": "Current app"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前应用：%@"
+            "value": "当前应用"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "目前 App：%@"
+            "value": "目前 App"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "現在の App：%@"
+            "value": "現在の App"
           }
         }
       }
@@ -2698,6 +2698,35 @@
         }
       }
     },
+    "Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定"
+          }
+        }
+      }
+    },
     "Settings…": {
       "extractionState": "manual",
       "localizations": {
@@ -3596,31 +3625,60 @@
         }
       }
     },
-    "⚠️ Accessibility permission required…": {
+    "Enable Accessibility": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "⚠️ Accessibility permission required…"
+            "value": "Enable Accessibility"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "⚠️ 需要辅助功能权限…"
+            "value": "启用辅助功能"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "⚠️ 需要輔助使用權限…"
+            "value": "啟用輔助使用"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "⚠️ アクセシビリティの許可が必要…"
+            "value": "アクセシビリティを許可"
+          }
+        }
+      }
+    },
+    "Up to date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to date"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已是最新版本"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已是最新版本"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最新です"
           }
         }
       }
@@ -3712,35 +3770,6 @@
         }
       }
     },
-    "⚠️ Shortcuts unavailable. Retry": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "⚠️ Shortcuts unavailable. Retry"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "⚠️ 快捷键不可用，点此重试"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "⚠️ 快捷鍵無法使用，按此重試"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "⚠️ ショートカットを再試行"
-          }
-        }
-      }
-    },
     "Shortcuts are still starting. Restart Napoleon if this continues.": {
       "extractionState": "manual",
       "localizations": {
@@ -3799,31 +3828,31 @@
         }
       }
     },
-    "Quick Start…": {
+    "Quick Start": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quick Start…"
+            "value": "Quick Start"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "快速入门…"
+            "value": "快速入门"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "快速入門…"
+            "value": "快速入門"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "クイックスタート…"
+            "value": "クイックスタート"
           }
         }
       }

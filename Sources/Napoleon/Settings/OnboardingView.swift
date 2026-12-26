@@ -196,9 +196,9 @@ struct OnboardingView: View {
         return VStack(spacing: 18) {
             heading("Try switching windows")
             HStack(spacing: 10) {
-                keycap(chord.modifierDisplayString)
+                ShortcutKeycap(key: chord.modifierDisplayString, size: .large)
                 Text("+").font(.title3).foregroundStyle(.secondary)
-                keycap(chord.keyDisplayString)
+                ShortcutKeycap(key: chord.keyDisplayString, size: .large)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(chord.displayString)
@@ -224,19 +224,6 @@ struct OnboardingView: View {
             .foregroundStyle(.secondary)
             .font(.callout)
         }
-    }
-
-    private func keycap(_ key: String) -> some View {
-        let shape = RoundedRectangle(cornerRadius: SettingsKeycap.radius * 2, style: .continuous)
-        return Text(verbatim: key)
-            .font(.system(size: 24, weight: .medium, design: .rounded))
-            .padding(.horizontal, 16)
-            .frame(minWidth: 60, minHeight: 54)
-            .background {
-                shape.fill(SettingsKeycap.edge(active: false)).offset(y: SettingsKeycap.depth * 2)
-                shape.fill(SettingsPalette.surface)
-                shape.fill(SettingsKeycap.face(active: false))
-            }
     }
 
     private func tip(_ title: LocalizedStringKey, key: String) -> some View {

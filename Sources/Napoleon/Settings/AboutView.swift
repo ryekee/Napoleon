@@ -193,23 +193,11 @@ struct AboutView: View {
     }
 
     private var updateSection: some View {
-        let checking = updateChecker.status == .checking
-        return SettingsCard {
+        SettingsCard {
             HStack(spacing: 12) {
                 updateStatusLabel
                 Spacer()
-                SettingsActionButton(width: SettingsKeycap.menuWidth,
-                                     action: checking ? updateChecker.cancelCheck : updateChecker.check) {
-                    if checking {
-                        Text("Cancel")
-                    } else if case .available = updateChecker.status {
-                        Text("View Update")
-                    } else {
-                        Text("Check for Updates")
-                    }
-                }
-                .accessibilityIdentifier(checking ? "about.cancelUpdateCheck" : "about.checkForUpdates")
-                .disabled(!checking && !updateChecker.canCheckForUpdates)
+                UpdateCheckButton(checker: updateChecker, identifierPrefix: "about")
             }
             SettingsDivider()
             HStack {

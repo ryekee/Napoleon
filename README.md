@@ -20,14 +20,15 @@ without showing the overlay.
 3. Open Napoleon. Try searching the sample windows, then grant **Accessibility** access in System Settings → Privacy & Security.
 4. Enable **Screen Recording** for previews or continue with app icons. Follow the shortcut shown to switch windows.
 
-To revisit the guide, click Napoleon in the menu bar and choose **Quick Start…**.
+To revisit the guide, click Napoleon in the menu bar and choose **Quick Start**.
 
 Requires **macOS 14 Sonoma or later**. The release DMG supports Apple Silicon
 and Intel, uses Developer ID signing, and is notarized by Apple.
 
-Napoleon checks for updates daily by default. A dot next to the menu bar icon
-means an update is available. Open the menu to see what changed, update now,
-postpone, or skip that version.
+Napoleon checks for updates daily by default. Click Napoleon in the menu bar
+and choose **Check for Updates** to check at any time. A dot next to the icon
+means an update is available. Choose **View Update** to see what changed,
+update now, postpone, or skip that version.
 
 In **Settings → About**, choose whether to check daily, download updates and
 install them when Napoleon quits, or turn off automatic checks. **Check for Updates**

@@ -297,7 +297,7 @@ final class HotkeyRecorderNSView: NSView {
             return
         }
 
-        let keys = chord.modifierDisplayString.map(String.init) + [chord.keyDisplayString]
+        let keys = chord.keycapLabels
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium),
             .foregroundColor: active ? NSColor(SettingsPalette.accent) : NSColor.labelColor
