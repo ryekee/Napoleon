@@ -170,6 +170,14 @@ final class AppServices {
         }
     }
 
+    func prepareForTermination(reply: @escaping () -> Void) -> NSApplication.TerminateReply {
+        let result = thumbnails.captureLifecycle.prepareForTermination(reply: reply)
+        inputSafetyMonitor.stopObserving()
+        // 撤下权限回调时一并停止窗口观察与快捷键监听，避免退出时的焦点变化再触发预热。
+        permissions.stop()
+        return result
+    }
+
     func showGuide(_ step: OnboardingStep = .welcome) {
         settingsWindow?.showGuide(step: step, settings: settings, permissions: permissions)
     }

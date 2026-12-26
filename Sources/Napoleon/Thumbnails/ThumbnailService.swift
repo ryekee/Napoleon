@@ -35,9 +35,10 @@ import os
 /// 上被读写，不需要额外的锁；SCK 请求本身在后台线程执行，`await` 期间不占用主线程。
 @MainActor
 final class ThumbnailService {
-    private static let logger = Logger(subsystem: "com.napoleon.Napoleon", category: "ThumbnailService")
+    private nonisolated static let logger = Logger(subsystem: "com.napoleon.Napoleon", category: "ThumbnailService")
 
     private let cache: ByteBudgetCache<WindowID, CGImage>
+    let captureLifecycle = ThumbnailCaptureLifecycle()
 
     /// `setShareableContent(_:)`（`WindowStore.auditNow()` 每次审计调用）/
     /// `refreshShareableContent()`（`warmUp()` 专用）重建的 id→SCWindow 映射，
@@ -96,11 +97,15 @@ final class ThumbnailService {
     /// `CGSHWCaptureWindowList`）。私有 API 抓到的全分辨率图，走跟 SCK 结果**同一条**
     /// `downscale` 路径，调用方（`capture`/`warmUp`）也不需要区分图片来自哪条路径。
     private func captureRaw(_ id: WindowID, targetSize: CGSize) async -> CGImage? {
+        guard !captureLifecycle.isStopping else { return nil }
         if let captured = await captureViaSCK(id, targetSize: targetSize) {
             return Self.downscale(captured, to: targetSize)
         }
 
+        // 等待 ScreenCaptureKit 时可能已收到退出请求，不能再发起另一笔抓图。
+        guard let finish = captureLifecycle.begin() else { return nil }
         guard CGPreflightScreenCaptureAccess() else {
+            finish()
             Self.logger.warning("screen recording not granted — skipping private fallback capture for id \(id, privacy: .public)")
             return nil
         }
@@ -121,6 +126,7 @@ final class ThumbnailService {
         // 之后，缓存仍在主 actor 上做，不变）。该 closure 只用 dlsym 出来的 C 函数 +
         // CoreGraphics（`downscale`），没有触碰任何主 actor 状态，在后台线程跑是安全的。
         return await Task.detached(priority: .userInitiated) {
+            defer { finish() }
             guard let captured = MinimizedCapture.capture(windowID: id) else { return nil }
             return Self.downscale(captured, to: targetSize)
         }.value
@@ -158,11 +164,15 @@ final class ThumbnailService {
         config.height = max(1, Int((frameHeight * fitScale).rounded()))
         config.showsCursor = false
 
-        do {
-            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        } catch {
-            Self.logger.error("SCScreenshotManager.captureImage failed for id \(id, privacy: .public): \(error.localizedDescription, privacy: .public); trying private fallback")
-            return nil
+        guard let finish = captureLifecycle.begin() else { return nil }
+        return await withCheckedContinuation { continuation in
+            SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) { @Sendable image, error in
+                defer { finish() }
+                if let error {
+                    Self.logger.error("SCScreenshotManager.captureImage failed for id \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                }
+                continuation.resume(returning: image)
+            }
         }
     }
 
@@ -213,6 +223,7 @@ final class ThumbnailService {
     /// 真实窗口的内容，绝不能进 `cache`：否则 `cached(id)` 可能对一个真实窗口返回这张退化的
     /// 1×1 图，直到下一次真实抓图把它覆盖掉。
     func warmUp() async {
+        guard !captureLifecycle.isStopping else { return }
         await refreshShareableContent()
         guard let firstID = scWindows.keys.first else { return }
         _ = await captureRaw(firstID, targetSize: CGSize(width: 1, height: 1))
@@ -347,7 +358,7 @@ extension ThumbnailService {
     /// 时 `self?.inflightPrewarms -= 1` 整体短路成 no-op，不会崩溃，也不需要额外处理——反正
     /// 计数器本身也跟着 `self` 一起没了。
     func schedulePrewarm(_ id: WindowID, targetSize: CGSize = CGSize(width: 400, height: 250)) {
-        guard inflightPrewarms < maxInflightPrewarms else {
+        guard !captureLifecycle.isStopping, inflightPrewarms < maxInflightPrewarms else {
             return
         }
         if let last = lastPrewarmAt[id], Date().timeIntervalSince(last) < prewarmThrottle {

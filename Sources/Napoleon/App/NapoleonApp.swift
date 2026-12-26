@@ -24,6 +24,8 @@ struct NapoleonMain {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var services: AppServices?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Fix Y4: NapoleonTests is app-hosted, so this method also runs during `xcodebuild test`.
         // Without this guard it would install a REAL global CGEventTap (swallowing Cmd+Tab system-wide
@@ -36,10 +38,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        AppServices.shared.start()
+        let services = AppServices.shared
+        self.services = services
+        services.start()
         #if DEBUG
         if CommandLine.arguments.contains("--settings") { AppServices.shared.showSettings() }
         #endif
+    }
+
+    /// 菜单退出、系统退出和 Sparkle 请求重启都会经过这里。测试宿主不启动服务。
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let services else { return .terminateNow }
+        return services.prepareForTermination {
+            sender.reply(toApplicationShouldTerminate: true)
+        }
     }
 
     /// 用户稍后从 Finder 重新打开未完成授权的菜单栏应用时，给出明确的入口。
