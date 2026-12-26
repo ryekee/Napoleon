@@ -77,7 +77,7 @@ struct SettingsMenu<Value: Hashable>: View {
     private var expanded: Bool { choices.menu?.key == key }
 
     var body: some View {
-        SettingsButton(key: key) {
+        SettingsButton(key: key, position: .beforeControl) {
             focused = true
             choices.present(.init(key: key, title: title, labels: options.map(name),
                                   selected: options.firstIndex(of: selection)) { [options, binding = $selection] index in

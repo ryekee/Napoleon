@@ -52,7 +52,7 @@ struct SettingsTabBar: View {
                             .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
                             .foregroundStyle(selected ? SettingsPalette.accent : SettingsPalette.secondary)
                     }
-                    .frame(width: 98, height: 54)
+                    .frame(maxWidth: .infinity, minHeight: 56)
                     .background {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(selected ? SettingsPalette.tint.opacity(0.13)

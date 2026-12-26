@@ -177,7 +177,7 @@ struct AboutView: View {
     @ObservedObject var presentation: AboutDiagnosticsPresentation
 
     var body: some View {
-        SettingsCard {
+        SettingsCard(verticalInset: SettingsLayout.inset) {
             HStack {
                 SettingsBrand { Text(verbatim: "Every window has its Waterloo.") }
                 Spacer()
@@ -199,6 +199,7 @@ struct AboutView: View {
                 Spacer()
                 UpdateCheckButton(checker: updateChecker, identifierPrefix: "about", key: .init("u"))
             }
+            .settingsRow()
             SettingsDivider()
             HStack {
                 Text("Automatic updates")
@@ -210,6 +211,7 @@ struct AboutView: View {
                 .accessibilityHint(Text(verbatim: updateChecker.mode.help))
                 .accessibilityIdentifier("about.updateMode")
             }
+            .settingsRow()
         }
     }
 
@@ -255,6 +257,7 @@ struct AboutView: View {
                 .accessibilityIdentifier("about.prepareEmail")
                 .disabled(presentation.isPreparing)
             }
+            .settingsRow()
             SettingsDivider()
             HStack {
                 Text("Issue type")
@@ -269,24 +272,28 @@ struct AboutView: View {
                 .accessibilityIdentifier("about.issuePicker")
                 .disabled(presentation.isPreparing)
             }
+            .settingsRow()
             SettingsDivider()
-            HStack(alignment: .top, spacing: 10) {
-                SettingsIcon.shield.image()
-                Text(verbatim: issuePrivacyDescription)
-                    .font(.system(size: 12))
-                    .foregroundStyle(SettingsPalette.secondary)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: SettingsLayout.window.iconGap) {
+                    SettingsIcon.shield.image(size: SettingsLayout.window.iconSize)
+                    Text(verbatim: issuePrivacyDescription)
+                        .font(.system(size: 12))
+                        .foregroundStyle(SettingsPalette.secondary)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if presentation.isRecordingSearchDetails {
+                    Label("Recording search details", systemImage: "record.circle.fill")
+                        .font(.callout).foregroundStyle(SettingsPalette.accent)
+                }
+                if let error = presentation.error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout).foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            if presentation.isRecordingSearchDetails {
-                Label("Recording search details", systemImage: "record.circle.fill")
-                    .font(.callout).foregroundStyle(SettingsPalette.accent).padding(.top, 10)
-            }
-            if let error = presentation.error {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout).foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
-            }
+            .settingsRow(detail: true)
         }
     }
 

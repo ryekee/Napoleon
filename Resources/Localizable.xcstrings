@@ -1422,6 +1422,93 @@
         }
       }
     },
+    "Click card edges to tile windows": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click card edges to tile windows"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击卡片边缘分屏"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點按卡片邊緣分割畫面"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カードの端をクリックして画面を分割"
+          }
+        }
+      }
+    },
+    "Click a card’s left or right edge to fill that half of the screen. Click the center to switch windows.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click a card’s left or right edge to fill that half of the screen. Click the center to switch windows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击卡片左侧或右侧，让窗口占据对应的半屏。点击中间只切换窗口。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點按卡片左側或右側，讓視窗佔據對應的半邊螢幕。點按中央只會切換視窗。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カードの左端または右端をクリックすると、ウインドウを画面の左半分または右半分に配置します。中央をクリックすると、ウインドウを切り替えます。"
+          }
+        }
+      }
+    },
+    "Screen margin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen margin"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏幕边距"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "螢幕邊距"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面端の余白"
+          }
+        }
+      }
+    },
     "Display delay": {
       "extractionState": "manual",
       "localizations": {

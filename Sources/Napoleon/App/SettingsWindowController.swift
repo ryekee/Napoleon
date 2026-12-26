@@ -6,7 +6,7 @@ import SwiftUI
 /// AppKit owns activation and window lifetime. SwiftUI owns tab selection and content.
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
-    static let preferredSize = NSSize(width: 544, height: 670)
+    static let preferredSize = NSSize(width: 544, height: 752)
 
     private let navigation = SettingsNavigation()
     private let makeContent: (SettingsNavigation) -> AnyView

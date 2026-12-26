@@ -78,6 +78,20 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     @Published var groupWindowsByApplication: Bool {
         didSet { defaults.set(groupWindowsByApplication, forKey: Key.groupWindowsByApplication.rawValue) }
     }
+    @Published var edgeTilingEnabled: Bool {
+        didSet { defaults.set(edgeTilingEnabled, forKey: Key.edgeTilingEnabled.rawValue) }
+    }
+    /// 只发布经过限幅的像素值，快捷键与滑杆共用同一边界。
+    @Published private var storedEdgeTilingMarginPixels: Int
+    var edgeTilingMarginPixels: Int {
+        get { storedEdgeTilingMarginPixels }
+        set {
+            let pixels = Self.clampedMargin(newValue)
+            guard pixels != storedEdgeTilingMarginPixels else { return }
+            storedEdgeTilingMarginPixels = pixels
+            defaults.set(pixels, forKey: Key.edgeTilingMarginPixels.rawValue)
+        }
+    }
     /// 卡片上是否显示第二行的窗口标题（用户需求：可开关，默认显示）。关掉后卡片只留 App 名一行，
     /// 卡片更矮、一屏能放下更多——`SwitcherMetrics` 会据此改变卡片高度，不是简单地留白。
     @Published var showWindowTitle: Bool {
@@ -140,6 +154,8 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
         case thumbnailMaxCacheBytes = "napoleon.thumbnailMaxCacheBytes"
         case pinyinSearchEnabled = "napoleon.pinyinSearchEnabled"
         case groupWindowsByApplication = "napoleon.groupWindowsByApplication"
+        case edgeTilingEnabled = "napoleon.edgeTilingEnabled"
+        case edgeTilingMarginPixels = "napoleon.edgeTilingMarginPixels"
         case showWindowTitle = "napoleon.showWindowTitle"
         case cardSize = "napoleon.cardSize"
         case followSystemAppearance = "napoleon.followSystemAppearance"
@@ -173,10 +189,17 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     static let defaultThumbnailMaxCacheBytes = 32 * 1024 * 1024
     static let defaultPinyinSearchEnabled = true
     static let defaultGroupWindowsByApplication = false
+    static let defaultEdgeTilingEnabled = false
+    static let defaultEdgeTilingMarginPixels = 8
+    static let edgeTilingMarginRange = 1...20
     static let defaultShowWindowTitle = true
     static let defaultCardSize = CardSizeOption.medium
     static let defaultFollowSystemAppearance = false
     static let defaultAppLanguage = AppLanguage.system
+
+    private static func clampedMargin(_ pixels: Int) -> Int {
+        min(edgeTilingMarginRange.upperBound, max(edgeTilingMarginRange.lowerBound, pixels))
+    }
 
     var hotkeysAreDefault: Bool {
         allWindowsChord == Self.defaultAllWindowsChord
@@ -219,6 +242,11 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
             ?? Self.defaultPinyinSearchEnabled
         groupWindowsByApplication = defaults.object(forKey: Key.groupWindowsByApplication.rawValue) as? Bool
             ?? Self.defaultGroupWindowsByApplication
+        edgeTilingEnabled = defaults.object(forKey: Key.edgeTilingEnabled.rawValue) as? Bool
+            ?? Self.defaultEdgeTilingEnabled
+        storedEdgeTilingMarginPixels = Self.clampedMargin(
+            defaults.object(forKey: Key.edgeTilingMarginPixels.rawValue) as? Int ?? Self.defaultEdgeTilingMarginPixels
+        )
         showWindowTitle = defaults.object(forKey: Key.showWindowTitle.rawValue) as? Bool
             ?? Self.defaultShowWindowTitle
         // 存的是 rawValue 字符串：读不出来/是未知档位（降级安装、手改 plist）都回落默认档，

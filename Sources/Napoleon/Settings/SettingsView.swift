@@ -13,18 +13,14 @@ struct SettingsView: View {
     /// 「立即重启」失败时的原因（`nil` = 没失败过）。见 `relaunch()`。
     @State private var relaunchError: String?
 
-    /// 缩略图缓存上限的可选档位（字节）。做成固定档位而不是自由输入——这是个性能旋钮，
-    /// 精确到字节没有意义，档位能防止用户填出 0 或者 4GB 这种极端值。
-    private static let megabyte = 1024 * 1024
-    private static let cacheOptions = [16, 32, 64, 128].map { $0 * megabyte }
-
     var body: some View {
         VStack(spacing: 0) {
             SettingsTabBar(selection: $navigation.tab)
-                .padding(.top, 30)
-                .padding(.bottom, 6)
+                .padding(.horizontal, SettingsLayout.sectionGap)
+                .padding(.top, 31)
+                .padding(.bottom, 4)
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: SettingsLayout.sectionGap) {
                     switch navigation.tab {
                     case .general: generalTab
                     case .appearance: appearanceTab
@@ -34,13 +30,14 @@ struct SettingsView: View {
                                   presentation: aboutDiagnosticsPresentation)
                     }
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, SettingsLayout.sectionGap)
                 .padding(.top, 8)
-                .padding(.bottom, 22)
+                .padding(.bottom, SettingsLayout.sectionGap)
             }
             .scrollBounceBehavior(.basedOnSize)
             .id(navigation.tab)
         }
+        .environment(\.settingsLayout, .window)
         .environment(\.showSettingsKeys, navigation.keyHints.visible && navigation.choices.menu == nil)
         .modifier(SettingsChoiceOverlay(choices: navigation.choices))
         .background(SettingsPalette.canvas)
@@ -55,7 +52,7 @@ struct SettingsView: View {
     // MARK: - 通用
 
     @ViewBuilder private var generalTab: some View {
-        SettingsCard {
+        SettingsCard(verticalInset: SettingsLayout.inset) {
             HStack {
                 SettingsBrand {
                     if permissions.canSwitch {
@@ -87,23 +84,23 @@ struct SettingsView: View {
             }
         }
 
-        VStack(spacing: 8) {
+        VStack(spacing: SettingsLayout.headingGap) {
             HStack {
                 Text("Hotkeys").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
                 Spacer()
-                SettingsButton(key: .init("r", .shift)) { settings.resetHotkeysToDefaults() } label: {
+                SettingsButton(key: .init("r", .shift), position: .beforeControl) { settings.resetHotkeysToDefaults() } label: {
                     Text("Restore Defaults").padding(.horizontal, 10)
                 }
                 .keycapButton()
                 .disabled(settings.hotkeysAreDefault)
             }
             .padding(.leading, 4)
-            .padding(.trailing, 16)
+            .padding(.trailing, SettingsLayout.inset)
             SettingsCard {
                 shortcut("Switch all windows", icon: .windows, key: .init("k"),
                          chord: $settings.allWindowsChord,
                          conflict: settings.currentAppChord)
-                SettingsDivider()
+                SettingsDivider(alignToLabel: true)
                 shortcut("Switch windows of current app", icon: .window, key: .init("k", .shift),
                          chord: $settings.currentAppChord,
                          conflict: settings.allWindowsChord)
@@ -112,7 +109,7 @@ struct SettingsView: View {
             .onChange(of: settings.currentAppChord) { AppServices.shared.applyChords() }
         }
 
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: SettingsLayout.headingGap) {
             Text("Scope").fontWeight(.semibold).padding(.leading, 4).accessibilityAddTraits(.isHeader)
             SettingsCard {
                 SettingsToggle("Include windows from other desktops", key: .init("d"),
@@ -131,13 +128,14 @@ struct SettingsView: View {
             SettingsToggle("Match Chinese names by Pinyin", icon: .search, key: .init("p"),
                            isOn: $settings.pinyinSearchEnabled)
                 .help("Find localized app and window names by typing Pinyin — “f” matches “访达”.")
-            SettingsDivider()
+            SettingsDivider(alignToLabel: true)
             HStack {
                 SettingsLabel("Interface language", icon: .globe)
                 Spacer()
                 SettingsMenu(title: "Interface language", key: .init("g"), selection: $settings.appLanguage,
                              options: AppLanguage.allCases, name: \.displayName)
             }
+            .settingsRow()
             if languageNeedsRestart {
                 SettingsDivider()
                 HStack {
@@ -146,8 +144,10 @@ struct SettingsView: View {
                     Spacer()
                     SettingsActionButton(key: .init("l", .shift), action: relaunch) { Text("Relaunch Now") }
                 }
+                .settingsRow()
                 if let relaunchError {
                     Text("Could not relaunch: \(relaunchError)").font(.callout).foregroundStyle(.red)
+                        .padding(.bottom, SettingsLayout.detailInset)
                 }
             }
         }
@@ -162,10 +162,11 @@ struct SettingsView: View {
                 AppServices.shared.setHotkeyRecording($0)
             }
             .frame(width: 150, height: 29)
-            .modifier(SettingsKeyHint(key: key, position: .button))
+            .modifier(SettingsKeyHint(key: key, position: .beforeControl))
             .accessibilityLabel(Text(title))
             .help("Click, then press a new combination. It must include ⌘/⌃/⌥. Press Esc to cancel.")
         }
+        .settingsRow()
     }
 
     // MARK: - 外观
@@ -179,6 +180,7 @@ struct SettingsView: View {
                 CardSizeKeys(selection: $settings.cardSize)
                     .accessibilityIdentifier("appearance.cardSize")
             }
+            .settingsRow()
             SettingsDivider()
             SettingsToggle("Group windows by application", key: .init("g"),
                            isOn: $settings.groupWindowsByApplication)
@@ -192,49 +194,22 @@ struct SettingsView: View {
                            isOn: $settings.followSystemAppearance)
                 .help("When off, the overlay is always dark.")
         }
-        SettingsCard {
-            HStack(spacing: 12) {
-                SettingsLabel("Display delay", icon: .clock)
-                Spacer()
-                Slider(value: Binding(
-                    get: { Double(settings.showDelayMs) }, set: { settings.showDelayMs = Int($0.rounded()) }
-                ), in: 0...500, step: 25) { Text("Display delay") }
-                .labelsHidden().frame(width: 180).quietHighlight()
-                .settingsKey(.init("←"), position: .leading) { settings.showDelayMs = max(0, settings.showDelayMs - 25) }
-                .settingsKey(.init("→")) { settings.showDelayMs = min(500, settings.showDelayMs + 25) }
-                Text(verbatim: "\(settings.showDelayMs) ms").monospacedDigit()
-                    .foregroundStyle(SettingsPalette.secondary).frame(width: 56, alignment: .trailing)
+        SwitcherBehaviorCard(settings: settings)
+            .onChange(of: settings.thumbnailMaxCacheBytes) {
+                AppServices.shared.thumbnails.setMaxCacheBytes(settings.thumbnailMaxCacheBytes)
             }
-            Text("Release sooner to switch to the previous window without showing the switcher.")
-                .font(.system(size: 12)).foregroundStyle(SettingsPalette.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 29).padding(.top, 4)
-            SettingsDivider()
-            HStack {
-                SettingsLabel("Thumbnail cache", icon: .images)
-                Spacer()
-                SettingsMenu(title: "Thumbnail cache", key: .init("k"), selection: $settings.thumbnailMaxCacheBytes,
-                             options: Self.cacheOptions) { bytes in
-                    "\(bytes / Self.megabyte) MB"
-                }
-                .onChange(of: settings.thumbnailMaxCacheBytes) {
-                    AppServices.shared.thumbnails.setMaxCacheBytes(settings.thumbnailMaxCacheBytes)
-                }
-                .help("A larger cache keeps more thumbnails ready when you switch back and forth, at the cost of memory.")
-            }
-        }
     }
 
     // MARK: - 权限
 
     @ViewBuilder private var permissionsTab: some View {
-        SettingsCard {
+        SettingsCard(verticalInset: SettingsLayout.inset) {
             permissionHeader("Accessibility (required)", icon: .accessibility,
                              granted: permissions.accessibilityTrusted,
                              missing: "Not granted — Napoleon cannot work")
-            SettingsDivider()
+            SettingsDivider().padding(.vertical, SettingsLayout.detailInset)
             Text("Used to handle shortcuts and to list and focus windows.")
-                .foregroundStyle(SettingsPalette.secondary).fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(SettingsPalette.secondary).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             if permissions.accessibilityTrusted && permissions.hotkeyState == .delayed {
                 Text("Shortcuts are still starting. Restart Napoleon if this continues.")
                     .foregroundStyle(SettingsPalette.accent).padding(.top, 8)
@@ -249,16 +224,16 @@ struct SettingsView: View {
                 }
                 SettingsActionButton(key: .init("e"), action: permissions.openAccessibilitySettings) { Text("Open System Settings") }
                     .accessibilityHint(Text("Accessibility (required)"))
-            }.padding(.top, 14)
+            }.padding(.top, SettingsLayout.inset)
         }
 
-        SettingsCard {
+        SettingsCard(verticalInset: SettingsLayout.inset) {
             permissionHeader("Screen Recording (optional)", icon: .monitor,
                              granted: permissions.screenRecordingGranted,
                              missing: "Not granted — cards show app icons only")
-            SettingsDivider()
+            SettingsDivider().padding(.vertical, SettingsLayout.detailInset)
             Text("See previews and find windows on other desktops. Previews stay on this Mac. Skip to use app icons.")
-                .foregroundStyle(SettingsPalette.secondary).fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(SettingsPalette.secondary).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 if !permissions.screenRecordingGranted {
@@ -266,19 +241,20 @@ struct SettingsView: View {
                 }
                 SettingsActionButton(key: .init("r"), action: permissions.openScreenRecordingSettings) { Text("Open System Settings") }
                     .accessibilityHint(Text("Screen Recording (optional)"))
-            }.padding(.top, 14)
+            }.padding(.top, SettingsLayout.inset)
         }
 
         if #available(macOS 15, *) {
             Text("macOS 15 and later re-asks for Screen Recording access periodically. If thumbnails disappear one day, check here.")
                 .font(.system(size: 12)).foregroundStyle(SettingsPalette.secondary)
+                .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
         }
     }
 
     private func permissionHeader(_ title: LocalizedStringKey, icon: SettingsIcon, granted: Bool,
                                   missing: LocalizedStringKey) -> some View {
-        HStack(spacing: 11) {
+        HStack(spacing: SettingsLayout.window.iconGap) {
             icon.badge
             ViewThatFits(in: .horizontal) {
                 HStack {
@@ -341,6 +317,78 @@ struct SettingsView: View {
                 NSApp.terminate(nil)
             }
         }
+    }
+}
+
+struct SwitcherBehaviorCard: View {
+    @ObservedObject var settings: SettingsStore
+
+    /// 缩略图缓存上限的可选档位（字节）。做成固定档位而不是自由输入——这是个性能旋钮，
+    /// 精确到字节没有意义，档位能防止用户填出 0 或者 4GB 这种极端值。
+    private static let megabyte = 1024 * 1024
+    private static let cacheOptions = [16, 32, 64, 128].map { $0 * megabyte }
+
+    var body: some View {
+        SettingsCard {
+            let edgeHelp: LocalizedStringKey = "Click a card’s left or right edge to fill that half of the screen. Click the center to switch windows."
+            SettingsToggle("Click card edges to tile windows", icon: .windows, key: .init("e"),
+                           isOn: $settings.edgeTilingEnabled)
+                .help(edgeHelp)
+                .accessibilityHint(Text(edgeHelp))
+                .accessibilityIdentifier("appearance.edgeTiling")
+            if settings.edgeTilingEnabled {
+                SettingsDivider(alignToLabel: true)
+                appearanceSlider("Screen margin", icon: .monitor, value: $settings.edgeTilingMarginPixels,
+                                 range: SettingsStore.edgeTilingMarginRange, step: 1, unit: "px", modifiers: .shift)
+                    .settingsRow()
+                    .accessibilityIdentifier("appearance.edgeTilingMargin")
+            }
+            SettingsDivider(alignToLabel: true)
+            VStack(alignment: .leading, spacing: 4) {
+                appearanceSlider("Display delay", icon: .clock, value: $settings.showDelayMs,
+                                 range: 0...500, step: 25, unit: "ms")
+                Text("Release sooner to switch to the previous window without showing the switcher.")
+                    .font(.system(size: 12)).foregroundStyle(SettingsPalette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, SettingsLayout.window.labelInset)
+            }
+            .settingsRow(detail: true)
+            SettingsDivider(alignToLabel: true)
+            HStack {
+                SettingsLabel("Thumbnail cache", icon: .images)
+                Spacer()
+                SettingsMenu(title: "Thumbnail cache", key: .init("k"), selection: $settings.thumbnailMaxCacheBytes,
+                             options: Self.cacheOptions) { bytes in
+                    "\(bytes / Self.megabyte) MB"
+                }
+                .help("A larger cache keeps more thumbnails ready when you switch back and forth, at the cost of memory.")
+            }
+            .settingsRow()
+        }
+    }
+
+    private func appearanceSlider(_ title: LocalizedStringKey, icon: SettingsIcon, value: Binding<Int>,
+                                  range: ClosedRange<Int>, step: Int, unit: String,
+                                  modifiers: NSEvent.ModifierFlags = []) -> some View {
+        let reading = "\(value.wrappedValue) \(unit)"
+        return HStack(spacing: 12) {
+            SettingsLabel(title, icon: icon)
+            Spacer()
+            Slider(value: Binding(
+                get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) }
+            ), in: Double(range.lowerBound)...Double(range.upperBound), step: Double(step)) { Text(title) }
+            .labelsHidden().frame(width: 180).quietHighlight()
+            .settingsKey(.init("←", modifiers), position: .beforeControl) {
+                value.wrappedValue = max(range.lowerBound, value.wrappedValue - step)
+            }
+            .settingsKey(.init("→", modifiers), position: .afterControl) {
+                value.wrappedValue = min(range.upperBound, value.wrappedValue + step)
+            }
+            // 数值列同时为右侧键帽留位，显示提示时不移动滑杆。
+            Text(verbatim: reading).monospacedDigit()
+                .foregroundStyle(SettingsPalette.secondary).frame(width: 82, alignment: .trailing)
+        }
+        .frame(minHeight: SettingsLayout.rowHeight - 2 * SettingsLayout.detailInset)
     }
 }
 

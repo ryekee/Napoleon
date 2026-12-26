@@ -64,11 +64,48 @@ import Foundation
         #expect(store.thumbnailMaxCacheBytes == 32 * 1024 * 1024)
         #expect(store.pinyinSearchEnabled == true)
         #expect(store.groupWindowsByApplication == false)
+        #expect(!store.edgeTilingEnabled)
+        #expect(store.edgeTilingMarginPixels == 8)
         // Task 21 新增项的默认值：显示窗口标题（用户要求默认开）、中等卡片、不跟随系统明暗
         // （= 始终深色，保持 Phase 5 起验证过的观感）。
         #expect(store.showWindowTitle == true)
         #expect(store.cardSize == .medium)
         #expect(store.followSystemAppearance == false)
+    }
+
+    @Test func edgeTilingRemembersMarginWhenDisabled() {
+        let (defaults, name) = makeSuite()
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        let store = SettingsStore(defaults: defaults)
+        store.edgeTilingEnabled = true
+        store.edgeTilingMarginPixels = 13
+        let reloaded = SettingsStore(defaults: defaults)
+        #expect(reloaded.edgeTilingEnabled)
+        #expect(reloaded.edgeTilingMarginPixels == 13)
+
+        reloaded.edgeTilingEnabled = false
+        let disabled = SettingsStore(defaults: defaults)
+        #expect(!disabled.edgeTilingEnabled)
+        #expect(disabled.edgeTilingMarginPixels == 13)
+    }
+
+    @Test func edgeTilingMarginClampsOnReadAndWrite() {
+        let (defaults, name) = makeSuite()
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        let key = "napoleon.edgeTilingMarginPixels"
+        for (input, expected) in [(Int.min, 1), (1, 1), (20, 20), (Int.max, 20)] {
+            defaults.set(input, forKey: key)
+            #expect(SettingsStore(defaults: defaults).edgeTilingMarginPixels == expected)
+            defaults.removeObject(forKey: key)
+            let store = SettingsStore(defaults: defaults)
+            store.edgeTilingMarginPixels = input
+            #expect(store.edgeTilingMarginPixels == expected)
+            #expect(defaults.integer(forKey: key) == expected)
+        }
+        defaults.set("bad value", forKey: key)
+        #expect(SettingsStore(defaults: defaults).edgeTilingMarginPixels == 8)
     }
 
     @Test func resetsAndPersistsBothHotkeysToDefaults() {

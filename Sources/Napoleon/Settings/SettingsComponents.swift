@@ -1,5 +1,34 @@
 import SwiftUI
 
+/// 设置窗口由每一行决定上下留白。菜单栏和首次引导继续使用紧凑卡片。
+struct SettingsLayout {
+    static let sectionGap: CGFloat = 22
+    static let headingGap: CGFloat = 10
+    static let rowHeight: CGFloat = 54
+    static let inset: CGFloat = 16
+    static let detailInset: CGFloat = 15
+
+    let cardPadding: CGFloat
+    let dividerPadding: CGFloat
+    let iconSize: CGFloat
+    let iconGap: CGFloat
+    var labelInset: CGFloat { iconSize + iconGap }
+
+    static let window = Self(cardPadding: 0, dividerPadding: 0, iconSize: 20, iconGap: 12)
+    static let compact = Self(cardPadding: 14, dividerPadding: 10, iconSize: 19, iconGap: 10)
+}
+
+extension EnvironmentValues {
+    @Entry var settingsLayout = SettingsLayout.compact
+}
+
+extension View {
+    func settingsRow(detail: Bool = false) -> some View {
+        padding(.vertical, detail ? SettingsLayout.detailInset : 12)
+            .frame(minHeight: SettingsLayout.rowHeight)
+    }
+}
+
 /// Muted amber on paper, warm gold on graphite.
 enum SettingsPalette {
     static let canvas = adaptive(light: 0xF6F5F3, dark: 0x161618)
@@ -44,14 +73,16 @@ enum SettingsIcon: String, CaseIterable {
 struct SettingsCard<Content: View>: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.settingsLayout) private var layout
+    var verticalInset: CGFloat?
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         VStack(alignment: .leading, spacing: 0, content: content)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
+            .padding(.horizontal, SettingsLayout.inset)
+            .padding(.vertical, verticalInset ?? layout.cardPadding)
             .background {
                 shape.fill(SettingsPalette.surface)
                     .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.045), radius: 6, y: 2)
@@ -61,14 +92,20 @@ struct SettingsCard<Content: View>: View {
 }
 
 struct SettingsDivider: View {
+    @Environment(\.settingsLayout) private var layout
+    @Environment(\.displayScale) private var scale
+    var alignToLabel = false
+
     var body: some View {
-        Rectangle().fill(.primary.opacity(0.10)).frame(height: 0.5)
-            .padding(.vertical, 10)
+        Rectangle().fill(.primary.opacity(0.10)).frame(height: 1 / scale)
+            .padding(.leading, alignToLabel ? layout.labelInset : 0)
+            .padding(.vertical, layout.dividerPadding)
             .accessibilityHidden(true)
     }
 }
 
 struct SettingsLabel: View {
+    @Environment(\.settingsLayout) private var layout
     let title: LocalizedStringKey
     let icon: SettingsIcon
 
@@ -78,8 +115,8 @@ struct SettingsLabel: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            icon.image()
+        HStack(spacing: layout.iconGap) {
+            icon.image(size: layout.iconSize)
             Text(title)
         }
     }
@@ -100,11 +137,12 @@ struct SettingsToggle: View {
 
     var body: some View {
         Toggle(isOn: $isOn) {
-            HStack(spacing: 10) {
-                if let icon { icon.image() }
+            HStack(spacing: SettingsLayout.window.iconGap) {
+                if let icon { icon.image(size: SettingsLayout.window.iconSize) }
                 Text(title)
                 Spacer(minLength: 8)
             }
+            .settingsRow()
         }
         .settingsKey(key, position: .toggle) { isOn.toggle() }
     }

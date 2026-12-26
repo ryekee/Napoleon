@@ -221,6 +221,32 @@ final class WindowStore {
         return requested
     }
 
+    /// 激活和解除最小化后再调整，不能把没有精确句柄的应用级激活误当成目标窗口。
+    func tileAfterFocus(_ target: WindowInfo, element: AXUIElement, side: TileSide, marginPixels: Int) {
+        let window = WindowHandle(id: target.id, pid: target.pid, element: element)
+        Task { [weak self] in
+            if target.isMinimized {
+                try? await Task.sleep(for: .milliseconds(180))
+            }
+            guard let self, let live = registry.window(window.id), live.pid == window.pid,
+                  !live.isFullscreen, !inactiveTabs.contains(WindowCloseTarget(live)),
+                  let handle = handles[window.id], CFEqual(handle, window.element) else { return }
+            await Self.tile(window, resolver: resolver, side: side, marginPixels: marginPixels,
+                            screens: TilingScreen.current)
+        }
+    }
+
+    private nonisolated static func tile(_ window: WindowHandle, resolver: WindowIDResolver,
+                                         side: TileSide, marginPixels: Int, screens: [TilingScreen]) async {
+        var pid: pid_t = 0
+        guard window.pid != getpid(), AXUIElementGetPid(window.element, &pid) == .success, pid == window.pid,
+              resolver.windowID(for: window.element) == window.id else { return }
+        let tiler = WindowTiler(element: window.element)
+        if !tiler.apply(side: side, marginPixels: marginPixels, screens: screens) {
+            logger.debug("Window did not accept half-screen placement")
+        }
+    }
+
     func forget(windowID id: WindowID) {
         guard registry.window(id) != nil || handles[id] != nil else { return }
         if let pid = registry.window(id)?.pid { advanceMembership(pid) }

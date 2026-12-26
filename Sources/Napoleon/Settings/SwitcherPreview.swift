@@ -41,14 +41,15 @@ struct SwitcherPreview: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: style)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: items.count)
         .frame(maxWidth: .infinity)
-        .frame(height: 148)
+        .padding(.vertical, 12)
+        .frame(minHeight: 134)
         .background(
             LinearGradient(colors: style.panelColors.map { Color(cgColor: $0) },
                            startPoint: .topLeading, endPoint: .bottomTrailing),
             in: .rect(cornerRadius: 16)
         )
         .accessibilityHidden(true)
-        .allowsHitTesting(false)
+        .allowsHitTesting(settings.edgeTilingEnabled)
     }
 
     private func card(_ item: SwitcherItem, style: SwitcherStyle) -> some View {
@@ -99,6 +100,9 @@ struct SwitcherPreview: View {
         .padding(.bottom, 8)
         .background(Color(cgColor: style.cardFill(selected: item.id == 2)),
                     in: .rect(cornerRadius: 13))
+        .overlay {
+            if settings.edgeTilingEnabled { EdgeTilingPreview(isDark: style.isDark) }
+        }
     }
 
     @ViewBuilder private func thumbnail(_ id: WindowID) -> some View {
@@ -133,6 +137,30 @@ struct SwitcherPreview: View {
             .background(.white)
         default:
             Image("UpdateViewer").resizable().scaledToFill()
+        }
+    }
+}
+
+/// 示例卡片仅演示悬停效果，不移动任何真实窗口。
+private struct EdgeTilingPreview: View {
+    let isDark: Bool
+    @State private var side: TileSide?
+
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .contentShape(.rect)
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let point):
+                        side = TileSide.hit(x: point.x, in: CGRect(origin: .zero, size: proxy.size))
+                    case .ended:
+                        side = nil
+                    }
+                }
+                .overlay {
+                    if let side { EdgeTilingCue(side: side, isDark: isDark) }
+                }
         }
     }
 }

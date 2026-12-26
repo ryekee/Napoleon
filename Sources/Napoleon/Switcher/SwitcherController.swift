@@ -244,11 +244,16 @@ final class SwitcherController: HotkeyManagerDelegate {
             self.selection.select(index)
             self.switcherView?.updateSelection(self.selection.index, reveal: false)
         }
-        view.onClick = { [weak self] index in
-            guard let self else { return }
+        if settings.edgeTilingEnabled {
+            view.canTile = { [weak self] window in
+                !window.isFullscreen && window.pid != NSRunningApplication.ownProcessID && self?.handles[window.id] != nil
+            }
+        }
+        view.onClick = { [weak self, weak view] index, side in
+            guard let self, self.shown, self.switcherView === view else { return }
             self.selection.select(index)
             self.cancelHotkeySession()
-            self.finishSession(focus: true)
+            self.finishSession(focus: true, tile: side)
         }
         view.onClose = { [weak self, weak view] target in
             guard let self, self.shown, self.switcherView === view else { return }
@@ -426,17 +431,17 @@ final class SwitcherController: HotkeyManagerDelegate {
     }
 
     /// 只有松开触发键或点击卡片才提交焦点。取消和提交都要清除延迟显示与会话状态。
-    private func finishSession(focus: Bool) {
+    private func finishSession(focus: Bool, tile: TileSide? = nil) {
         pendingShow?.cancel()
         pendingShow = nil
         if focus {
-            commitFocus()
+            commitFocus(tile: tile)
         }
         overlay.dismiss()
         resetSessionState()
     }
 
-    private func commitFocus() {
+    private func commitFocus(tile: TileSide?) {
         guard let target = selectedWindow else {
             Self.logger.info("commitFocus: no valid selection")
             return
@@ -444,7 +449,13 @@ final class SwitcherController: HotkeyManagerDelegate {
 
         if let element = handles[target.id] {
             let ok = WindowFocuser.focus(windowID: target.id, element: element, pid: target.pid)
-            if ok { windowStore.recordCommittedFocus(target.id) }
+            if ok {
+                windowStore.recordCommittedFocus(target.id)
+                if let tile, settings.edgeTilingEnabled {
+                    windowStore.tileAfterFocus(target, element: element, side: tile,
+                                               marginPixels: settings.edgeTilingMarginPixels)
+                }
+            }
             Self.logger.info("commitFocus: focus(AX) \(target.appName, privacy: .public) ok=\(ok, privacy: .public)")
         } else {
             // 跨 Space/无句柄——已知 v1 局限：多窗口 App 只能到 App 级，不保证精准聚焦那一扇窗口。

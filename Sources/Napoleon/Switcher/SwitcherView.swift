@@ -1,6 +1,7 @@
 import AppKit
 import NapoleonCore
 import QuartzCore
+import SwiftUI
 
 /// Shared visual constants for the switcher grid — kept in one place so `SwitcherView`'s
 /// column-count/content-size math and `WindowCardLayer`'s internal sublayer geometry can never
@@ -254,7 +255,8 @@ private final class SwitcherButton: NSButton {
 @MainActor
 final class SwitcherView: NSView {
     var onHover: ((Int) -> Void)?
-    var onClick: ((Int) -> Void)?
+    var canTile: ((WindowInfo) -> Bool)?
+    var onClick: ((Int, TileSide?) -> Void)?
     var onClose: ((WindowCloseTarget) -> Void)?
     var onGroupMenu: ((SwitcherApplicationKey, String, NSPoint) -> Void)?
     /// Fires when the top-right quick toggle is clicked.
@@ -282,10 +284,17 @@ final class SwitcherView: NSView {
     private struct CardHitRegion {
         let frame: CGRect
         let closeTarget: WindowCloseTarget
+        let canTile: Bool
         let name: String
         let group: (application: SwitcherApplicationKey, name: String)?
     }
     private var cardRegions: [CardHitRegion] = []
+    private struct CardPress: Equatable {
+        let target: WindowCloseTarget
+        let side: TileSide?
+    }
+    private var pressedCard: CardPress?
+    private var tileCue: NSHostingView<EdgeTilingCue>?
     // Only the two visible back previews need routing; front previews are keyed by cardLayers.
     private var stackedPreviewTargets: [WindowID: (card: WindowCardLayer, index: Int)] = [:]
     private var closeButton: SwitcherButton?
@@ -519,6 +528,7 @@ final class SwitcherView: NSView {
             cardRegions.append(CardHitRegion(
                 frame: cardFrame,
                 closeTarget: WindowCloseTarget(window),
+                canTile: canTile?(window) == true,
                 name: window.title.isEmpty ? window.appName : window.title,
                 group: groupingByApplication ? (SwitcherApplicationKey(window), window.appName) : nil
             ))
@@ -627,6 +637,7 @@ final class SwitcherView: NSView {
     }
 
     func updateSelection(_ selected: Int, reveal: Bool = true) {
+        if reveal { hideTileCue() }
         if lastHoverIndex != selected { lastHoverIndex = nil }
         let region = cardRegions.indices.contains(selected) ? cardRegions[selected] : nil
         let card = region.flatMap { cardLayers[$0.closeTarget.id] }
@@ -715,13 +726,63 @@ final class SwitcherView: NSView {
     override func mouseMoved(with event: NSEvent) { handleHover(event) }
     override func mouseExited(with event: NSEvent) {
         lastHoverIndex = nil
+        hideTileCue()
         updateCloseButton(for: nil)
     }
 
-    override func mouseUp(with event: NSEvent) {
+    override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if let index = cardIndex(at: point) {
-            onClick?(index)
+        pressedCard = cardPress(at: point, index: cardIndex(at: point))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer { pressedCard = nil }
+        let point = convert(event.locationInWindow, from: nil)
+        guard let index = cardIndex(at: point), let hit = cardPress(at: point, index: index) else { return }
+        // 按下与松开之间可能有搜索、关窗、组内切换或拖动。不得误排另一扇窗口。
+        guard canTile == nil || pressedCard == hit else { return }
+        onClick?(index, hit.side)
+    }
+
+    private func cardPress(at point: CGPoint, index: Int?) -> CardPress? {
+        guard let index else { return nil }
+        let region = cardRegions[index]
+        let local = gridDocument.convert(point, from: self)
+        if let closeButton, closeButton.frame.contains(local) { return nil }
+        let side = region.canTile ? TileSide.hit(x: local.x, in: region.frame) : nil
+        return CardPress(target: region.closeTarget, side: side)
+    }
+
+    private func hideTileCue() {
+        tileCue?.isHidden = true
+    }
+
+    private func updateTileCue(at point: CGPoint, index: Int?) {
+        guard canTile != nil, let index, let side = cardPress(at: point, index: index)?.side else {
+            hideTileCue()
+            return
+        }
+        let frame = cardRegions[index].frame
+        let cue: NSHostingView<EdgeTilingCue>
+        if let existing = tileCue {
+            if !existing.isHidden, existing.frame == frame, existing.rootView.side == side { return }
+            cue = existing
+            if cue.rootView.side != side { cue.rootView = EdgeTilingCue(side: side, isDark: style.isDark) }
+        } else {
+            cue = NSHostingView(rootView: EdgeTilingCue(side: side, isDark: style.isDark))
+            cue.sizingOptions = []
+            cue.wantsLayer = true
+            cardHostView.addSubview(cue, positioned: .below, relativeTo: closeButton)
+            tileCue = cue
+        }
+        cue.frame = frame
+        cue.isHidden = false
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.duration = 0.08
+            cue.layer?.add(fade, forKey: "tileCue")
         }
     }
 
@@ -741,7 +802,7 @@ final class SwitcherView: NSView {
         // 全局鼠标位置为基准，在鼠标真正移动（超过阈值）之前一律不响应 hover；一旦移动过就
         // 永久 arm、正常响应。SwitcherView 每次呼出都是新实例，所以这个基准天然每会话重置。
         if !hoverArmed {
-            let now = NSEvent.mouseLocation
+            let now = window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
             if let base = hoverBaseLocation {
                 if abs(now.x - base.x) < 2 && abs(now.y - base.y) < 2 { return } // 还没移动，忽略
                 hoverArmed = true // 移动了，从此响应
@@ -750,6 +811,7 @@ final class SwitcherView: NSView {
                 return
             }
         }
+        updateTileCue(at: point, index: index)
         guard let index else {
             lastHoverIndex = nil
             return
@@ -780,6 +842,7 @@ final class SwitcherView: NSView {
 
     /// Searching or regrouping can move the panel beneath a stationary pointer.
     func updateCloseButtonUnderPointer() {
+        hideTileCue()
         guard let window else { return }
         let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
         updateCloseButton(for: cardIndex(at: point))

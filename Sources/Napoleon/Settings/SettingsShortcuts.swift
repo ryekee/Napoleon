@@ -91,7 +91,8 @@ final class SettingsWindow: NSWindow {
             return super.performKeyEquivalent(with: event)
         }
         if !event.isARepeat {
-            target.scrollToVisible(target.bounds.insetBy(dx: 0, dy: -10))
+            let padding = max(0, (SettingsLayout.rowHeight - target.bounds.height) / 2)
+            target.scrollToVisible(target.bounds.insetBy(dx: 0, dy: -padding))
             action()
         }
         return true
@@ -134,14 +135,25 @@ extension EnvironmentValues {
 }
 
 enum SettingsKeyPosition {
-    case tab, button, toggle, leading
+    case tab, button, toggle, beforeControl, afterControl
 
-    var offset: CGSize {
+    var alignment: Alignment {
         switch self {
-        case .tab: CGSize(width: -5, height: 4)
-        case .button: CGSize(width: 3, height: -10)
-        case .toggle: CGSize(width: -56, height: 5)
-        case .leading: CGSize(width: 0, height: -10)
+        case .beforeControl: .leading
+        case .afterControl, .toggle: .trailing
+        default: .topTrailing
+        }
+    }
+
+    @ViewBuilder func badge(for key: SettingsKey) -> some View {
+        let badge = SettingsShortcutBadge(label: key.label)
+        switch self {
+        case .tab: badge.offset(x: -5, y: 4)
+        case .button: badge.offset(x: 3, y: -10)
+        case .toggle: badge.offset(x: -56)
+        // 以控件边缘为锚点向外排版，组合键变宽也不会压住控件。
+        case .beforeControl: badge.padding(.trailing, 10).frame(width: 0, alignment: .trailing)
+        case .afterControl: badge.padding(.leading, 10).frame(width: 0, alignment: .leading)
         }
     }
 }
@@ -187,10 +199,9 @@ struct SettingsKeyHint: ViewModifier {
         let show = enabled && (showAll || (hovering && activeState == .key))
         content
             .onHover { hovering = $0 }
-            .overlay(alignment: position == .leading ? .topLeading : .topTrailing) {
+            .overlay(alignment: position.alignment) {
                 if show {
-                    SettingsShortcutBadge(label: key.label)
-                        .offset(position.offset)
+                    position.badge(for: key)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                         .transition(.opacity)

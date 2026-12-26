@@ -11,6 +11,38 @@ import Testing
         }
     }
 
+    @Test func expandedAppearanceKeepsAFullRowForTheScreenMargin() throws {
+        let domain = "NapoleonTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.edgeTilingEnabled = true
+        let card = SwitcherBehaviorCard(settings: settings)
+            .environment(\.settingsLayout, .window)
+            .environment(\.showSettingsKeys, true)
+            .environment(SettingsChoices())
+            .toggleStyle(SettingsSwitchStyle())
+            .padding(.horizontal, SettingsLayout.sectionGap)
+        let host = NSHostingView(rootView: card)
+        let window = SettingsWindow(contentRect: NSRect(origin: .zero, size: SettingsWindowController.preferredSize),
+                                    styleMask: .borderless, backing: .buffered, defer: false)
+        host.sizingOptions = []
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        func frame(_ key: SettingsKey) throws -> CGRect {
+            let control = try #require(window.target(for: key))
+            return control.convert(control.bounds, to: nil)
+        }
+        let toggle = try frame(.init("e"))
+        let margin = try frame(.init("←", .shift))
+        let delay = try frame(.init("←"))
+        #expect(toggle.midY - margin.midY >= SettingsLayout.rowHeight)
+        #expect(margin.midY - delay.midY >= SettingsLayout.rowHeight)
+        #expect(margin.minX == delay.minX)
+        let cache = try frame(.init("k"))
+        #expect(delay.midY - cache.midY >= SettingsLayout.rowHeight)
+    }
+
     @Test func settingsMenuOptionsFitWithoutTruncation() {
         let updates = UpdateMode.allCases.map(\.menuTitle)
         let issues = DiagnosticIssue.allCases.map(\.menuTitle)
