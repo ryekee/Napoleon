@@ -41,6 +41,8 @@ struct SettingsView: View {
             .scrollBounceBehavior(.basedOnSize)
             .id(navigation.tab)
         }
+        .environment(\.showSettingsKeys, navigation.keyHints.visible && navigation.choices.menu == nil)
+        .modifier(SettingsChoiceOverlay(choices: navigation.choices))
         .background(SettingsPalette.canvas)
         .font(.system(size: 13.5, weight: .medium))
         .fontDesign(.rounded)
@@ -59,7 +61,7 @@ struct SettingsView: View {
                     if permissions.canSwitch {
                         Text("Shortcuts are ready")
                     } else if !permissions.accessibilityTrusted || permissions.hotkeyState == .unavailable {
-                        Button { navigation.tab = .permissions } label: {
+                        SettingsButton(key: .init("i")) { navigation.tab = .permissions } label: {
                             Label("Permissions", systemImage: "exclamationmark.triangle.fill")
                                 .foregroundStyle(SettingsPalette.accent)
                         }
@@ -73,6 +75,7 @@ struct SettingsView: View {
                 Toggle("Launch at login", isOn: Binding(
                     get: { loginItem.isEnabled }, set: { loginItem.setEnabled($0) }
                 ))
+                .settingsKey(.init("l")) { loginItem.setEnabled(!loginItem.isEnabled) }
             }
             if loginItem.requiresApproval {
                 Text("Approve Napoleon in System Settings › General › Login Items.")
@@ -88,7 +91,7 @@ struct SettingsView: View {
             HStack {
                 Text("Hotkeys").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button { settings.resetHotkeysToDefaults() } label: {
+                SettingsButton(key: .init("r", .shift)) { settings.resetHotkeysToDefaults() } label: {
                     Text("Restore Defaults").padding(.horizontal, 10)
                 }
                 .keycapButton()
@@ -97,10 +100,12 @@ struct SettingsView: View {
             .padding(.leading, 4)
             .padding(.trailing, 16)
             SettingsCard {
-                shortcut("Switch all windows", icon: .windows, chord: $settings.allWindowsChord,
+                shortcut("Switch all windows", icon: .windows, key: .init("k"),
+                         chord: $settings.allWindowsChord,
                          conflict: settings.currentAppChord)
                 SettingsDivider()
-                shortcut("Switch windows of current app", icon: .window, chord: $settings.currentAppChord,
+                shortcut("Switch windows of current app", icon: .window, key: .init("k", .shift),
+                         chord: $settings.currentAppChord,
                          conflict: settings.allWindowsChord)
             }
             .onChange(of: settings.allWindowsChord) { AppServices.shared.applyChords() }
@@ -110,23 +115,27 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 9) {
             Text("Scope").fontWeight(.semibold).padding(.leading, 4).accessibilityAddTraits(.isHeader)
             SettingsCard {
-                SettingsToggle("Include windows from other desktops", isOn: $settings.scope.includeOtherSpaces)
+                SettingsToggle("Include windows from other desktops", key: .init("d"),
+                               isOn: $settings.scope.includeOtherSpaces)
                     .help("When off, only windows on the current desktop and full-screen apps are listed. Desktop windows always appear while you are in a full-screen space, so you can switch back.")
                 SettingsDivider()
-                SettingsToggle("Include minimized windows", isOn: $settings.scope.includeMinimized)
+                SettingsToggle("Include minimized windows", key: .init("m", .shift),
+                               isOn: $settings.scope.includeMinimized)
                 SettingsDivider()
-                SettingsToggle("Include windows of hidden apps", isOn: $settings.scope.includeHiddenApps)
+                SettingsToggle("Include windows of hidden apps", key: .init("h", .shift),
+                               isOn: $settings.scope.includeHiddenApps)
             }
         }
 
         SettingsCard {
-            SettingsToggle("Match Chinese names by Pinyin", icon: .search, isOn: $settings.pinyinSearchEnabled)
+            SettingsToggle("Match Chinese names by Pinyin", icon: .search, key: .init("p"),
+                           isOn: $settings.pinyinSearchEnabled)
                 .help("Find localized app and window names by typing Pinyin — “f” matches “访达”.")
             SettingsDivider()
             HStack {
                 SettingsLabel("Interface language", icon: .globe)
                 Spacer()
-                SettingsMenu(title: "Interface language", selection: $settings.appLanguage,
+                SettingsMenu(title: "Interface language", key: .init("g"), selection: $settings.appLanguage,
                              options: AppLanguage.allCases, name: \.displayName)
             }
             if languageNeedsRestart {
@@ -135,7 +144,7 @@ struct SettingsView: View {
                     Text("Restart Napoleon to apply the new language.")
                         .font(.callout).foregroundStyle(SettingsPalette.accent)
                     Spacer()
-                    SettingsActionButton(action: relaunch) { Text("Relaunch Now") }
+                    SettingsActionButton(key: .init("l", .shift), action: relaunch) { Text("Relaunch Now") }
                 }
                 if let relaunchError {
                     Text("Could not relaunch: \(relaunchError)").font(.callout).foregroundStyle(.red)
@@ -144,15 +153,16 @@ struct SettingsView: View {
         }
     }
 
-    private func shortcut(_ title: LocalizedStringKey, icon: SettingsIcon, chord: Binding<Chord>,
-                          conflict: Chord) -> some View {
+    private func shortcut(_ title: LocalizedStringKey, icon: SettingsIcon, key: SettingsKey,
+                          chord: Binding<Chord>, conflict: Chord) -> some View {
         HStack {
             SettingsLabel(title, icon: icon)
             Spacer()
-            HotkeyRecorderView(chord: chord, conflictingChord: conflict) {
+            HotkeyRecorderView(key: key, chord: chord, conflictingChord: conflict) {
                 AppServices.shared.setHotkeyRecording($0)
             }
             .frame(width: 150, height: 29)
+            .modifier(SettingsKeyHint(key: key, position: .button))
             .accessibilityLabel(Text(title))
             .help("Click, then press a new combination. It must include ⌘/⌃/⌥. Press Esc to cancel.")
         }
@@ -170,13 +180,16 @@ struct SettingsView: View {
                     .accessibilityIdentifier("appearance.cardSize")
             }
             SettingsDivider()
-            SettingsToggle("Group windows by application", isOn: $settings.groupWindowsByApplication)
+            SettingsToggle("Group windows by application", key: .init("g"),
+                           isOn: $settings.groupWindowsByApplication)
                 .help("Applies to the all-windows switcher. The current-app shortcut always lists individual windows.")
             SettingsDivider()
-            SettingsToggle("Show window titles", isOn: $settings.showWindowTitle)
+            SettingsToggle("Show window titles", key: .init("t"),
+                           isOn: $settings.showWindowTitle)
                 .help("When off, cards show only the app name and become more compact.")
             SettingsDivider()
-            SettingsToggle("Match system appearance", isOn: $settings.followSystemAppearance)
+            SettingsToggle("Match system appearance", key: .init("a", .shift),
+                           isOn: $settings.followSystemAppearance)
                 .help("When off, the overlay is always dark.")
         }
         SettingsCard {
@@ -187,6 +200,8 @@ struct SettingsView: View {
                     get: { Double(settings.showDelayMs) }, set: { settings.showDelayMs = Int($0.rounded()) }
                 ), in: 0...500, step: 25) { Text("Display delay") }
                 .labelsHidden().frame(width: 180).quietHighlight()
+                .settingsKey(.init("←"), position: .leading) { settings.showDelayMs = max(0, settings.showDelayMs - 25) }
+                .settingsKey(.init("→")) { settings.showDelayMs = min(500, settings.showDelayMs + 25) }
                 Text(verbatim: "\(settings.showDelayMs) ms").monospacedDigit()
                     .foregroundStyle(SettingsPalette.secondary).frame(width: 56, alignment: .trailing)
             }
@@ -198,7 +213,7 @@ struct SettingsView: View {
             HStack {
                 SettingsLabel("Thumbnail cache", icon: .images)
                 Spacer()
-                SettingsMenu(title: "Thumbnail cache", selection: $settings.thumbnailMaxCacheBytes,
+                SettingsMenu(title: "Thumbnail cache", key: .init("k"), selection: $settings.thumbnailMaxCacheBytes,
                              options: Self.cacheOptions) { bytes in
                     "\(bytes / Self.megabyte) MB"
                 }
@@ -230,9 +245,9 @@ struct SettingsView: View {
             HStack {
                 Spacer()
                 if permissions.accessibilityTrusted && permissions.hotkeyState == .unavailable {
-                    SettingsActionButton { permissions.refresh(retryUnavailable: true) } label: { Text("Retry Shortcuts") }
+                    SettingsActionButton(key: .init("t")) { permissions.refresh(retryUnavailable: true) } label: { Text("Retry Shortcuts") }
                 }
-                SettingsActionButton(action: permissions.openAccessibilitySettings) { Text("Open System Settings") }
+                SettingsActionButton(key: .init("e"), action: permissions.openAccessibilitySettings) { Text("Open System Settings") }
                     .accessibilityHint(Text("Accessibility (required)"))
             }.padding(.top, 14)
         }
@@ -247,9 +262,9 @@ struct SettingsView: View {
             HStack {
                 Spacer()
                 if !permissions.screenRecordingGranted {
-                    SettingsActionButton(action: permissions.requestScreenRecordingAccess) { Text("Request Access") }
+                    SettingsActionButton(key: .init("r", .shift), action: permissions.requestScreenRecordingAccess) { Text("Request Access") }
                 }
-                SettingsActionButton(action: permissions.openScreenRecordingSettings) { Text("Open System Settings") }
+                SettingsActionButton(key: .init("r"), action: permissions.openScreenRecordingSettings) { Text("Open System Settings") }
                     .accessibilityHint(Text("Screen Recording (optional)"))
             }.padding(.top, 14)
         }
@@ -336,8 +351,11 @@ private struct CardSizeKeys: View {
     var body: some View {
         let sizes = CardSizeOption.allCases
         HStack(spacing: 4) {
-            ForEach(sizes) { size in
-                Button { selection = size } label: {
+            ForEach(Array(sizes.enumerated()), id: \.element.id) { index, size in
+                SettingsButton(key: .init(String(index + 1), .option)) {
+                    focus = size
+                    selection = size
+                } label: {
                     Text(verbatim: size.displayName).frame(width: 64)
                 }
                 .keycapButton(selection == size ? .selected : .standard)

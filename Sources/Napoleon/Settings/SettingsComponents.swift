@@ -88,11 +88,13 @@ struct SettingsLabel: View {
 struct SettingsToggle: View {
     let title: LocalizedStringKey
     let icon: SettingsIcon?
+    let key: SettingsKey
     @Binding var isOn: Bool
 
-    init(_ title: LocalizedStringKey, icon: SettingsIcon? = nil, isOn: Binding<Bool>) {
+    init(_ title: LocalizedStringKey, icon: SettingsIcon? = nil, key: SettingsKey, isOn: Binding<Bool>) {
         self.title = title
         self.icon = icon
+        self.key = key
         _isOn = isOn
     }
 
@@ -104,6 +106,7 @@ struct SettingsToggle: View {
                 Spacer(minLength: 8)
             }
         }
+        .settingsKey(key, position: .toggle) { isOn.toggle() }
     }
 }
 
@@ -154,11 +157,12 @@ extension View {
 
 struct SettingsActionButton<Label: View>: View {
     var width: CGFloat = 148
+    var key: SettingsKey? = nil
     let action: () -> Void
     @ViewBuilder let label: () -> Label
 
     var body: some View {
-        Button(action: action) {
+        SettingsButton(key: key, action: action) {
             label().frame(width: width)
         }
         .keycapButton()
@@ -238,7 +242,7 @@ extension View {
     }
 }
 
-private struct KeycapButtonStyle: ButtonStyle {
+struct KeycapButtonStyle: ButtonStyle {
     let highlighted: Bool
     let emphasis: SettingsKeycap.Emphasis
     @Environment(\.controlSize) private var controlSize
@@ -291,32 +295,6 @@ struct SettingsMenuLabel: View {
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, 10)
-    }
-}
-
-struct SettingsMenu<Value: Hashable>: View {
-    let title: LocalizedStringKey
-    @Binding var selection: Value
-    let options: [Value]
-    let name: (Value) -> String
-
-    var body: some View {
-        Menu {
-            Picker(title, selection: $selection) {
-                ForEach(options, id: \.self) { value in
-                    Text(verbatim: name(value)).tag(value)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.inline)
-        } label: {
-            SettingsMenuLabel(name: name(selection)).frame(width: SettingsKeycap.menuWidth)
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .keycapButton()
-        .accessibilityLabel(Text(title))
-        .accessibilityValue(Text(verbatim: name(selection)))
     }
 }
 

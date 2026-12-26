@@ -197,13 +197,13 @@ struct AboutView: View {
             HStack(spacing: 12) {
                 updateStatusLabel
                 Spacer()
-                UpdateCheckButton(checker: updateChecker, identifierPrefix: "about")
+                UpdateCheckButton(checker: updateChecker, identifierPrefix: "about", key: .init("u"))
             }
             SettingsDivider()
             HStack {
                 Text("Automatic updates")
                 Spacer()
-                SettingsMenu(title: "Automatic updates",
+                SettingsMenu(title: "Automatic updates", key: .init("b"),
                              selection: Binding(get: { updateChecker.mode }, set: updateChecker.setMode),
                              options: UpdateMode.allCases, name: \.menuTitle)
                 .help(updateChecker.mode.help)
@@ -241,7 +241,8 @@ struct AboutView: View {
             HStack {
                 SettingsLabel("Diagnostics", icon: .activity)
                 Spacer()
-                SettingsActionButton(width: SettingsKeycap.menuWidth, action: prepareDiagnosticsEmail) {
+                SettingsActionButton(width: SettingsKeycap.menuWidth, key: .init("d", .shift),
+                                     action: prepareDiagnosticsEmail) {
                     HStack(spacing: 6) {
                         if presentation.isPreparing {
                             ProgressView().controlSize(.small)
@@ -258,7 +259,7 @@ struct AboutView: View {
             HStack {
                 Text("Issue type")
                 Spacer()
-                SettingsMenu(title: "Issue type", selection: Binding(
+                SettingsMenu(title: "Issue type", key: .init("i"), selection: Binding(
                     get: { presentation.selectedIssue },
                     set: { newIssue in
                         guard presentation.selectIssue(newIssue) else { return }

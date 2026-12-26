@@ -4,11 +4,12 @@ import SwiftUI
 struct UpdateCheckButton: View {
     @ObservedObject var checker: UpdateChecker
     let identifierPrefix: String
+    var key: SettingsKey? = nil
     var beforeShowingOffer: () -> Void = {}
 
     var body: some View {
         let checking = checker.status == .checking
-        Button {
+        SettingsButton(key: key) {
             if checking {
                 checker.cancelCheck()
             } else {

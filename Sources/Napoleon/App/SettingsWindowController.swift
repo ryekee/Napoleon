@@ -193,11 +193,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         let hosting = NSHostingView(rootView: makeContent(navigation))
         hosting.safeAreaRegions = []
         hosting.sizingOptions = []
-        let window = NSWindow(
+        let window = SettingsWindow(
             contentRect: NSRect(origin: .zero, size: Self.preferredSize),
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
             backing: .buffered, defer: false
         )
+        window.hints = navigation.keyHints
+        window.choices = navigation.choices
         window.title = navigation.tab.title
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true

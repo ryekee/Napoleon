@@ -13,6 +13,7 @@ import SwiftUI
 /// 含 ⌘/⌃/⌥ 之一（单独 ⇧ 不算，⇧+字母就是大写字母）。不满足时保持录制态并给出提示，而不是
 /// 静默丢弃让用户以为控件坏了。
 struct HotkeyRecorderView: NSViewRepresentable {
+    var key: SettingsKey? = nil
     @Binding var chord: Chord
     /// 另一个动作当前的绑定——录到相同组合要拒绝（见 `HotkeyRecorderNSView.conflictingChord`）。
     var conflictingChord: Chord
@@ -21,6 +22,7 @@ struct HotkeyRecorderView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> HotkeyRecorderNSView {
         let view = HotkeyRecorderNSView()
+        view.action = { [weak view] in view?.toggleRecording() }
         view.focusRingType = .none
         view.setAccessibilityElement(true)
         view.setAccessibilityRole(.button)
@@ -34,6 +36,7 @@ struct HotkeyRecorderView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: HotkeyRecorderNSView, context: Context) {
+        nsView.key = context.environment.isEnabled ? key : nil
         nsView.conflictingChord = conflictingChord
         // 录制过程中不要用外部值回冲——否则每次 SwiftUI 重绘都会把正在录制的临时显示打回去。
         guard !nsView.isRecording else { return }
@@ -43,7 +46,7 @@ struct HotkeyRecorderView: NSViewRepresentable {
 
 /// 录制控件的 AppKit 本体。自绘键帽和录制状态，不用 `NSButton`——需要完全接管 keyDown
 /// 且不希望空格/回车被按钮的默认行为吃掉。
-final class HotkeyRecorderNSView: NSView {
+final class HotkeyRecorderNSView: SettingsKeyTarget {
     var chord: Chord = SettingsStore.defaultAllWindowsChord {
         didSet { needsDisplay = true }
     }
@@ -136,12 +139,13 @@ final class HotkeyRecorderNSView: NSView {
 
     override func mouseDown(with event: NSEvent) { toggleRecording() }
 
-    private func toggleRecording() {
+    fileprivate func toggleRecording() {
         if isRecording {
             endRecording()
         } else {
             guard window?.makeFirstResponder(self) == true else { return }
             rejection = nil
+            (window as? SettingsWindow)?.hints?.reset()
             isRecording = true
         }
     }
@@ -210,6 +214,8 @@ final class HotkeyRecorderNSView: NSView {
             }
             return
         }
+
+        guard !event.isARepeat else { return }
 
         // Esc 取消录制，保留原绑定（这也意味着 Esc 本身没法被录成快捷键——它是切换器会话里的
         // 取消键，本来就不该拿去当触发键）。

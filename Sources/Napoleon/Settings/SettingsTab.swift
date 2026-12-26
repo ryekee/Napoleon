@@ -25,6 +25,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
 @MainActor
 final class SettingsNavigation: ObservableObject {
+    let keyHints = SettingsKeyHints()
+    let choices = SettingsChoices()
     @Published var tab: SettingsTab = .general
 }
 
@@ -37,9 +39,9 @@ struct SettingsTabBar: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(SettingsTab.allCases) { tab in
+            ForEach(Array(SettingsTab.allCases.enumerated()), id: \.element.id) { index, tab in
                 let selected = tab == selection
-                Button {
+                SettingsButton(key: .tab(index), position: .tab) {
                     selection = tab
                 } label: {
                     VStack(spacing: 4) {
