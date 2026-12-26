@@ -351,7 +351,7 @@ private struct ExampleSwitcher: View {
                                 Text(verbatim: item.appName).font(.caption).foregroundStyle(.secondary)
                             }
                             .frame(width: 138, height: 100)
-                            .background(.white.opacity(item.id == primary ? 0.17 : 0.04),
+                            .background(Color(cgColor: SwitcherStyle.default.cardFill(selected: item.id == primary)),
                                         in: .rect(cornerRadius: 14))
                             .contentShape(.rect)
                         }

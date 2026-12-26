@@ -43,9 +43,7 @@ struct SwitcherPreview: View {
         .frame(maxWidth: .infinity)
         .frame(height: 148)
         .background(
-            LinearGradient(colors: style.isDark
-                           ? [Color(white: 0.23), Color(white: 0.12)]
-                           : [Color(white: 0.96), Color(white: 0.85)],
+            LinearGradient(colors: style.panelColors.map { Color(cgColor: $0) },
                            startPoint: .topLeading, endPoint: .bottomTrailing),
             in: .rect(cornerRadius: 16)
         )
@@ -55,25 +53,21 @@ struct SwitcherPreview: View {
 
     private func card(_ item: SwitcherItem, style: SwitcherStyle) -> some View {
         let width = 12 + style.thumbnailSize.width * 0.39
+        let caption = style.caption(title: item.primary.title, appName: item.primary.appName)
+        let area = CGRect(x: 0, y: 0, width: width, height: width * 0.62)
+        let fan = ThumbnailFan(image: area.size, in: area, count: item.windows.count)
         return VStack(spacing: 1) {
-            if style.showsWindowTitle {
-                Text(verbatim: item.primary.title)
-                    .font(.system(size: 10))
-                    .foregroundStyle(Color(cgColor: style.titleColor))
-            }
-            Text(verbatim: item.primary.appName)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color(cgColor: style.appNameColor))
-                .padding(.bottom, 5)
             ZStack {
-                ForEach(item.windows.reversed()) { window in
-                    thumbnail(window.id)
+                ForEach(fan.cards.indices.reversed(), id: \.self) { index in
+                    let card = fan.cards[index]
+                    thumbnail(item.windows[index].id)
                         .frame(width: 100, height: 62)
                         .clipShape(.rect(cornerRadius: 7))
                         .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
-                        .scaleEffect(width / 100)
-                        .frame(width: width, height: width * 0.62)
-                        .offset(x: window.id == item.id ? 0 : 4, y: window.id == item.id ? 0 : -3)
+                        .scaleEffect(fan.size.width / 100)
+                        .rotationEffect(.radians(-card.angle))
+                        .frame(width: area.width, height: area.height)
+                        .offset(x: card.center.x - area.midX, y: area.midY - card.center.y)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -85,7 +79,16 @@ struct SwitcherPreview: View {
                         }
                     }
                 }
-                .offset(y: 8)
+                .offset(y: 6)
+            }
+            .padding(.bottom, 6)
+            Text(verbatim: caption.primary)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color(cgColor: style.primaryTextColor))
+            if let secondary = caption.secondary {
+                Text(verbatim: secondary)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color(cgColor: style.secondaryTextColor))
             }
         }
         .lineLimit(1)
@@ -93,8 +96,8 @@ struct SwitcherPreview: View {
         .frame(width: width)
         .padding(.horizontal, 8)
         .padding(.top, 8)
-        .padding(.bottom, 13)
-        .background(Color(cgColor: style.selectionOverlayColor).opacity(item.id == 2 ? 1 : 0),
+        .padding(.bottom, 8)
+        .background(Color(cgColor: style.cardFill(selected: item.id == 2)),
                     in: .rect(cornerRadius: 13))
     }
 

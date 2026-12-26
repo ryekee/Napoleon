@@ -6,54 +6,28 @@ import QuartzCore
 /// column-count/content-size math and `WindowCardLayer`'s internal sublayer geometry can never
 /// drift apart from each other.
 enum SwitcherMetrics {
-    /// Inset between the card's own edge and the thumbnail box on every side.
     static let cardPadding: CGFloat = 8
-    /// Gap between the thumbnail box and the label strip.
-    ///
-    /// The name says "top" because the arithmetic below reads top-down, but on screen the label
-    /// strip sits **above** the thumbnail — see the coordinate-system note in `WindowCardLayer`'s
-    /// header doc. Every constant in this enum is a distance, not a direction, so the layout math
-    /// is unaffected; only the prose would mislead you.
-    static let titleTopGap: CGFloat = 6
-    /// Height of the primary (app name) label line — task UI-Tweak: two-line card labels, app
-    /// name is now the primary/larger line.
-    static let appNameHeight: CGFloat = 16
-    /// Vertical gap between the app-name line and the window-title line (which renders *above* it
-    /// on screen — same flipped-geometry caveat as `titleTopGap`).
+    static let captionGap: CGFloat = 6
+    static let primaryHeight: CGFloat = 16
     static let labelLineGap: CGFloat = 2
-    /// Height of the secondary (window title) label line — smaller/dimmer than `appNameHeight`,
-    /// what distinguishes windows of the same multi-window app from each other.
-    static let titleHeight: CGFloat = 14
-    /// Gap between adjacent cards, both axes.
-    static let cardSpacing: CGFloat = 16
-    /// Inset between the `NSVisualEffectView` container edge and the card grid.
-    static let containerPadding: CGFloat = 20
-    static let containerCornerRadius: CGFloat = 36
-    static let cardCornerRadius: CGFloat = 18
-    static let selectionExpansion: CGFloat = 4
-    static let selectionCornerRadius: CGFloat = cardCornerRadius + selectionExpansion
+    static let secondaryHeight: CGFloat = 14
+    static let cardSpacing: CGFloat = 12
+    static let containerPadding: CGFloat = 14
+    static let containerCornerRadius: CGFloat = 26
+    static let cardCornerRadius: CGFloat = 16
     static let thumbnailCornerRadius: CGFloat = 10
-    static let badgeSize: CGFloat = 24
-    static let badgeCornerRadius: CGFloat = 6
+    static let badgeSize: CGFloat = 26
     static let fadeInDuration: CFTimeInterval = 0.15
 
-    /// Height of the display-only search bar at the top of the overlay (task UI-Tweak §2) —
-    /// shows the controller's current query string; renders text only, never becomes first
-    /// responder (keyboard input still arrives via the `CGEventTap`, not this bar).
-    static let searchBarHeight: CGFloat = 28
-    /// Clear air between the header controls and the card grid. The selected card expands 4pt
-    /// beyond its normal bounds, so 12pt leaves an actual 8pt visual gap below the header.
+    // Display only. Typing is handled by the event tap without taking focus.
+    static let searchBarHeight: CGFloat = 32
     static let headerGridSpacing: CGFloat = 12
     static let searchTextHeight: CGFloat = 18
-    /// Horizontal inset between the search bar's own edges and its text.
-    static let searchBarHorizontalInset: CGFloat = 14
+    static let searchBarHorizontalInset: CGFloat = 12
     static let searchBarFontSize: CGFloat = 13
-    static let groupingButtonSize: CGFloat = 28
-    static let groupingButtonTrailingInset: CGFloat = 12
-    /// Minimum readable width for the panel content area (search bar + empty grid) — ensures
-    /// typed queries remain visible even when zero windows match. Approximately two card widths.
+    static let groupingButtonSize: CGFloat = 32
+    static let groupingButtonGap: CGFloat = 10
     static let minPanelContentWidth: CGFloat = 320
-
 }
 
 enum SwitcherApplicationKey: Hashable {
@@ -133,20 +107,10 @@ struct SwitcherItem: Equatable {
 
 }
 
-/// Task 21：`SwitcherMetrics` 里**随用户设置变化**的那部分——缩略图尺寸档位（`CardSizeOption`）、
-/// 是否显示第二行窗口标题、明暗配色。固定不变的间距/圆角/字号仍留在 `SwitcherMetrics` 的
-/// `static let` 里（改动面最小：绝大多数引用不用动），这里只承载会变的量以及由它们派生的卡片
-/// 尺寸与颜色。
-///
-/// 值类型、`Sendable`——`SwitcherController` 每次 `present()` 按当前设置现算一份传给
-/// `SwitcherView`/`WindowCardLayer`，不做全局可变状态（设置改了下次呼出自然生效，不需要通知机制）。
+/// 每次呼出时确定一套尺寸与配色，设置页使用同一套卡片样式。
 struct SwitcherStyle: Equatable, Sendable {
-    /// 缩略图区尺寸（档位见 `CardSizeOption.thumbnailSize`）。
     let thumbnailSize: CGSize
-    /// 卡片是否渲染第二行窗口标题——`false` 时卡片**变矮**（少一行的高度），不是留空白。
     let showsWindowTitle: Bool
-    /// 深色（默认，Phase 5 起真机验证过的观感）/ 浅色。由 `SettingsStore.followSystemAppearance`
-    /// 决定是恒为 `true` 还是跟随系统 `effectiveAppearance`。
     let isDark: Bool
 
     init(cardSize: CardSizeOption = .medium, showsWindowTitle: Bool = true, isDark: Bool = true) {
@@ -155,22 +119,24 @@ struct SwitcherStyle: Equatable, Sendable {
         self.isDark = isDark
     }
 
-    /// 兜底默认（中等尺寸 + 显示标题 + 深色）= Phase 5 起的既有外观，用于没有注入 style 的场景
-    /// （单测、预览）。
     static let `default` = SwitcherStyle()
 
-    /// 标签条高度：显示标题时是「App 名 + 行距 + 标题」两行，否则只有 App 名一行。
     var labelStripHeight: CGFloat {
-        showsWindowTitle
-            ? SwitcherMetrics.appNameHeight + SwitcherMetrics.labelLineGap + SwitcherMetrics.titleHeight
-            : SwitcherMetrics.appNameHeight
+        SwitcherMetrics.primaryHeight + (showsWindowTitle
+            ? SwitcherMetrics.labelLineGap + SwitcherMetrics.secondaryHeight : 0)
+    }
+
+    /// 无标题、标题重复或关闭标题时，只显示一次应用名。
+    func caption(title: String, appName: String) -> (primary: String, secondary: String?) {
+        guard showsWindowTitle, !title.isEmpty, title != appName else { return (appName, nil) }
+        return (title, appName)
     }
 
     /// 卡片外框尺寸 = 缩略图 + 四周留白 + 标签条。
     var cardSize: CGSize {
         CGSize(
             width: thumbnailSize.width + SwitcherMetrics.cardPadding * 2,
-            height: SwitcherMetrics.cardPadding + thumbnailSize.height + SwitcherMetrics.titleTopGap
+            height: SwitcherMetrics.cardPadding + thumbnailSize.height + SwitcherMetrics.captionGap
                 + labelStripHeight + SwitcherMetrics.cardPadding
         )
     }
@@ -186,54 +152,24 @@ struct SwitcherStyle: Equatable, Sendable {
         (isDark ? NSColor.white : NSColor.black).withAlphaComponent(alpha).cgColor
     }
 
-    var containerBorderColor: CGColor { ink(isDark ? 0.10 : 0.07) }
-    var fallbackSelectionBackground: CGColor { ink(isDark ? 0.14 : 0.08) }
-    var thumbnailBorderColor: CGColor { ink(isDark ? 0.22 : 0.16) }
-    var thumbnailShadowOpacity: Float { isDark ? 0.30 : 0.20 }
-    /// Primary card label color — the app name.
-    var appNameColor: CGColor { ink(isDark ? 0.9 : 0.85) }
-    /// Secondary card label color — the window title, dimmer than `appNameColor` so the app name
-    /// reads as primary.
-    var titleColor: CGColor { ink(isDark ? 0.55 : 0.5) }
-    var searchPlaceholderColor: CGColor { ink(isDark ? 0.35 : 0.4) }
-    var searchQueryColor: CGColor { ink(isDark ? 0.9 : 0.85) }
-
-    var glassTintColor: NSColor {
-        isDark
-            ? NSColor.black.withAlphaComponent(0.06)
-            : NSColor.white.withAlphaComponent(0.14)
+    // 在系统材质上压一层明暗渐变，桌面内容变化时仍能读清标题。
+    var panelColors: [CGColor] {
+        let levels: [CGFloat] = isDark ? [0.215, 0.10] : [0.975, 0.885]
+        return levels.map { NSColor(srgbRed: $0, green: $0, blue: $0, alpha: 0.94).cgColor }
     }
 
-    var selectionGlassTintColor: NSColor {
-        isDark
-            ? NSColor.white.withAlphaComponent(0.14)
-            : NSColor.black.withAlphaComponent(0.08)
-    }
+    var containerBorderColor: CGColor { ink(isDark ? 0.14 : 0.10) }
+    var thumbnailBorderColor: CGColor { ink(isDark ? 0.19 : 0.12) }
+    var thumbnailShadowOpacity: Float { isDark ? 0.29 : 0.17 }
+    var primaryTextColor: CGColor { ink(isDark ? 0.96 : 0.90) }
+    var secondaryTextColor: CGColor { ink(isDark ? 0.69 : 0.63) }
+    var searchFill: CGColor { ink(isDark ? 0.105 : 0.065) }
 
-    /// Stable selected-card fill drawn above the glass. Glass tint alone gets visually absorbed
-    /// by the panel material, so this adaptive translucent gray provides the intended contrast.
-    var selectionOverlayColor: CGColor { ink(isDark ? 0.14 : 0.12) }
-
-    /// 角标底色/描边——深色下是半透明黑底 + 浅描边，浅色下反过来，保证 App 图标在两种模式下
-    /// 都有足够对比的托底。
-    var badgeBackground: CGColor {
-        (isDark ? NSColor.black.withAlphaComponent(0.4) : NSColor.white.withAlphaComponent(0.7)).cgColor
-    }
-    var badgeBorderColor: CGColor {
-        (isDark ? NSColor.white.withAlphaComponent(0.18) : NSColor.black.withAlphaComponent(0.12)).cgColor
-    }
-
-    /// 毛玻璃材质：深色沿用 Phase 5 验证过的 `.hudWindow`（系统「始终深色 HUD」材质）；浅色用
-    /// `.menu`——同样是半透明取景材质，但在浅色外观下呈现为亮底。
-    var effectMaterial: NSVisualEffectView.Material { isDark ? .hudWindow : .menu }
-    /// 施加给毛玻璃视图的外观。
-    ///
-    /// 深色档返回 `nil`——**刻意与 Phase 5 逐字一致**：那版从未设置过 `appearance`（继承系统），
-    /// 而 `.hudWindow` 本身就是「始终深色」材质，强行设 `vibrantDark` 属于行为变更，没有必要
-    /// 冒这个险（默认配置必须与用户已经验证过的观感完全相同）。浅色档才需要显式指定，让
-    /// `.menu` 材质在深色系统下也呈现为亮底。
-    var effectAppearance: NSAppearance? {
-        isDark ? nil : NSAppearance(named: .vibrantLight)
+    func cardFill(selected: Bool) -> CGColor {
+        guard selected else { return NSColor.white.withAlphaComponent(isDark ? 0.05 : 0.43).cgColor }
+        return isDark
+            ? NSColor(srgbRed: 1, green: 0.81, blue: 0.49, alpha: 0.255).cgColor
+            : NSColor(srgbRed: 1, green: 0.735, blue: 0.26, alpha: 0.36).cgColor
     }
 }
 
@@ -250,30 +186,11 @@ private final class SwitcherGridScrollView: NSScrollView {
     override func rightMouseDown(with event: NSEvent) { superview?.rightMouseDown(with: event) }
 }
 
-/// `NSGlassEffectContainerView.contentView` 默认使用左下角原点；Switcher 其余布局使用左上角
-/// 原点。两者不一致会让选中玻璃上下镜像、按钮玻璃底跑到右下角。
-private final class SwitcherGlassHostView: NSView {
-    override var isFlipped: Bool { true }
-}
-
-/// 玻璃层只负责视觉，不参与命中测试；否则 `NSGlassEffectContainerView` 会把内部 glass surface
-/// 提到更高的渲染层级，并可能挡住上方真正负责交互的 grouping button。
-private final class SwitcherPassthroughVisualEffectView: NSVisualEffectView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-@available(macOS 26.0, *)
-private final class SwitcherPassthroughGlassContainerView: NSGlassEffectContainerView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
 /// 真正的 NSButton（而不是只画一层图标），保留 tooltip / 可访问性；允许非激活 panel 的第一次
 /// 点击直接触发，行为与卡片的 `acceptsFirstMouse` 一致。
-private class SwitcherButton: NSButton {
+private final class SwitcherButton: NSButton {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
 
-private final class SwitcherGroupingButton: SwitcherButton {
     enum InteractionState {
         case idle
         case hovered
@@ -286,6 +203,10 @@ private final class SwitcherGroupingButton: SwitcherButton {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        isBordered = false
+        refusesFirstResponder = true
+        focusRingType = .none
+        imagePosition = .imageOnly
         target = self
         action = #selector(pressed)
     }
@@ -324,45 +245,23 @@ private final class SwitcherGroupingButton: SwitcherButton {
         onInteractionStateChange?(bounds.contains(location) ? .hovered : .idle)
     }
 
-    func resetInteractionState() {
-        onInteractionStateChange?(.idle)
-    }
-
     @objc private func pressed() {
         onPress?()
     }
 }
 
-/// The switcher's content view: an adaptive row/grid of `WindowCardLayer` thumbnail cards over a
-/// dark translucent (`NSVisualEffectView`) rounded container. Pure `AppKit` + hand-built
-/// `CALayer`s — this is the latency hot path (spec: thumbnail preview is the project's headline
-/// optimization over the system Cmd+Tab), so it deliberately avoids SwiftUI's diffing/first-frame
-/// cost, matching the same reasoning documented on `OverlayPanel`.
-///
-/// TEMP-wired directly from `NapoleonApp.swift` for this task (Task 18); Task 19's
-/// `SwitcherController` becomes the real caller and adds the keyboard-driven `SelectionModel`
-/// that `onHover`/`onClick`/the returned `columns` feed into.
+/// OverlayPanel 保持非激活状态。AppKit 处理交互，卡片图层在一次切换中按窗口复用。
 @MainActor
 final class SwitcherView: NSView {
-    /// Fires on tracking-area hover (mouse move/enter) with the hit card's index into the
-    /// `items` array passed to the most recent `render(...)` call. Task 19 wires this to live
-    /// selection changes.
     var onHover: ((Int) -> Void)?
-    /// Fires on `mouseUp` inside a card, same index convention as `onHover`. Task 19 wires this
-    /// to commit (focus that window).
     var onClick: ((Int) -> Void)?
     var onClose: ((WindowCloseTarget) -> Void)?
     var onGroupMenu: ((SwitcherApplicationKey, String, NSPoint) -> Void)?
     /// Fires when the top-right quick toggle is clicked.
     var onToggleGrouping: (() -> Void)?
 
-    private let fallbackEffectView = NSVisualEffectView()
-    private var glassContainerView: NSView?
-    private var selectionSurface: NSView?
-    /// 选中描边独立于卡片内容，向外扩展后不会继续挤着卡片底部的 App 图标。
-    private let selectionOutlineLayer = CALayer()
-    private var groupingButtonSurface: NSView?
-    /// Cards live in this view's layer, not `self.layer` — see `setUp()`'s comment for why.
+    private let panelGradient = CAGradientLayer()
+    private weak var selectedCard: WindowCardLayer?
     private let cardHostView = SwitcherCardHostView()
     private let gridScrollView = SwitcherGridScrollView()
     private let gridDocument = SwitcherCardHostView()
@@ -370,12 +269,12 @@ final class SwitcherView: NSView {
     private let emptyLabel = NSTextField(labelWithString: "")
     /// Center the unfiltered grid on screen, keeping the header at that origin while searching.
     private(set) var placementSize: CGSize = .zero
+    private let searchField = CALayer()
+    private let searchIcon = NSImageView()
     private let searchTextLayer = CATextLayer()
-    private let groupingButton = SwitcherGroupingButton(frame: .zero)
-    /// One `WindowCardLayer` kept alive per `WindowID` across `render(...)` calls within a
-    /// session (see `WindowCardLayer`'s header doc for why this reuse is what makes the async
-    /// thumbnail fade-in possible), rebuilt from scratch each new switcher session (fresh
-    /// `SwitcherView` instance — see the TEMP wiring in `NapoleonApp.swift`).
+    private let groupingButton = SwitcherButton(frame: .zero)
+    private let groupingKey = CALayer()
+    private var groupingEnabled = false
     private var cardLayers: [WindowID: WindowCardLayer] = [:]
     /// Index-aligned with the `items` array from the most recent `render(...)` call. Hit
     /// testing (`cardIndex(at:)`) is a linear scan over this — fine at switcher-grid scale
@@ -393,14 +292,11 @@ final class SwitcherView: NSView {
     private var closeTarget: WindowCloseTarget?
     private var trackingArea: NSTrackingArea?
     private var lastHoverIndex: Int?
-    private var groupingButtonInteractionState = SwitcherGroupingButton.InteractionState.idle
+    private var groupingButtonInteractionState = SwitcherButton.InteractionState.idle
     /// 「忽略静止光标」用：本会话是否已经因鼠标真实移动而 arm；以及记录首次 hover 时的全局鼠标基准位置。
     private var hoverArmed = false
     private var hoverBaseLocation: NSPoint?
 
-    /// Task 21：本次会话的外观/尺寸参数（卡片尺寸档位、是否显示窗口标题、明暗），由
-    /// `SwitcherController` 按当前设置在 `present()` 时现算并注入。会话期内不变——设置改了要等
-    /// 下一次呼出才生效（切换器呼出期间用户不可能同时在改设置，不需要热更新通道）。
     private let style: SwitcherStyle
 
     /// Top-left origin so row 0 of the grid reads top-to-bottom, matching the intuitive reading
@@ -429,7 +325,8 @@ final class SwitcherView: NSView {
         layer?.borderWidth = 0.5
         layer?.borderColor = style.containerBorderColor
 
-        installGlassSurfaces()
+        layer?.cornerCurve = .continuous
+        installBackdrop()
 
         gridScrollView.drawsBackground = false
         gridScrollView.borderType = .noBorder
@@ -439,9 +336,6 @@ final class SwitcherView: NSView {
         gridScrollView.verticalScrollElasticity = .none
         gridScrollView.documentView = gridDocument
         addSubview(gridScrollView)
-        if let selectionSurface {
-            gridDocument.addSubview(selectionSurface)
-        }
         cardHostView.wantsLayer = true
         cardHostView.layer?.backgroundColor = NSColor.clear.cgColor
         gridDocument.addSubview(cardHostView)
@@ -455,20 +349,17 @@ final class SwitcherView: NSView {
         headerView.wantsLayer = true
         addSubview(headerView)
         emptyLabel.font = .systemFont(ofSize: SwitcherMetrics.searchBarFontSize)
-        emptyLabel.textColor = NSColor(cgColor: style.titleColor)
+        emptyLabel.textColor = NSColor(cgColor: style.secondaryTextColor)
         emptyLabel.alignment = .center
         addSubview(emptyLabel)
 
-        selectionOutlineLayer.cornerRadius = SwitcherMetrics.selectionCornerRadius
-        selectionOutlineLayer.borderWidth = 2
-        selectionOutlineLayer.backgroundColor = style.selectionOverlayColor
-        selectionOutlineLayer.shadowOffset = .zero
-        selectionOutlineLayer.shadowRadius = 8
-        selectionOutlineLayer.shadowOpacity = 0.24
-        selectionOutlineLayer.isHidden = true
-        cardHostView.layer?.addSublayer(selectionOutlineLayer)
-
-        // Search text stays above the glass while the grid scrolls independently.
+        searchField.cornerRadius = SwitcherMetrics.searchBarHeight / 2
+        searchField.backgroundColor = style.searchFill
+        headerView.layer?.addSublayer(searchField)
+        searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        searchIcon.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+        searchIcon.setAccessibilityElement(false)
+        headerView.addSubview(searchIcon)
         searchTextLayer.fontSize = SwitcherMetrics.searchBarFontSize
         searchTextLayer.font = NSFont.systemFont(ofSize: SwitcherMetrics.searchBarFontSize, weight: .regular)
         searchTextLayer.alignmentMode = .left
@@ -476,10 +367,14 @@ final class SwitcherView: NSView {
         searchTextLayer.isWrapped = false
         headerView.layer?.addSublayer(searchTextLayer)
 
-        groupingButton.isBordered = false
-        groupingButton.imagePosition = .imageOnly
+        groupingKey.cornerRadius = 10
+        groupingKey.cornerCurve = .continuous
+        groupingKey.shadowColor = NSColor.black.cgColor
+        groupingKey.shadowRadius = 0
+        groupingKey.shadowOffset = CGSize(width: 0, height: 2)
+        headerView.layer?.addSublayer(groupingKey)
+
         groupingButton.imageScaling = .scaleProportionallyDown
-        groupingButton.focusRingType = .none
         groupingButton.wantsLayer = true
         groupingButton.layer?.backgroundColor = NSColor.clear.cgColor
         groupingButton.isHidden = true
@@ -491,79 +386,27 @@ final class SwitcherView: NSView {
         addSubview(groupingButton)
     }
 
-    /// macOS 26 使用原生 Liquid Glass；旧系统保留一层低对比度毛玻璃。卡片和按钮都不再
-    /// 自己绘制不透明底板，避免「容器底色 → 缩略图井 → 截图」三层框叠在一起。
-    private func installGlassSurfaces() {
+    private func installBackdrop() {
+        let backdrop: NSView
         if #available(macOS 26.0, *) {
-            let container = SwitcherPassthroughGlassContainerView(frame: bounds)
-            container.autoresizingMask = [.width, .height]
-            container.spacing = 10
-
-            let host = SwitcherGlassHostView(frame: bounds)
-            host.autoresizingMask = [.width, .height]
-            container.contentView = host
-
-            let background = NSGlassEffectView(frame: bounds)
-            background.autoresizingMask = [.width, .height]
-            background.style = .regular
-            background.cornerRadius = SwitcherMetrics.containerCornerRadius
-            background.tintColor = style.glassTintColor
-            background.appearance = NSAppearance(named: style.isDark ? .darkAqua : .aqua)
-            host.addSubview(background)
-
-            let selection = NSGlassEffectView(frame: .zero)
-            selection.style = .regular
-            selection.cornerRadius = SwitcherMetrics.selectionCornerRadius
-            selection.tintColor = style.selectionGlassTintColor
-            selection.appearance = NSAppearance(named: style.isDark ? .darkAqua : .aqua)
-            selection.isHidden = true
-            host.addSubview(selection)
-
-            let button = NSGlassEffectView(frame: .zero)
-            button.style = .clear
-            button.cornerRadius = SwitcherMetrics.groupingButtonSize / 2
-            button.tintColor = style.glassTintColor
-            button.wantsLayer = true
-            button.isHidden = true
-            host.addSubview(button)
-
-            glassContainerView = container
-            selectionSurface = selection
-            groupingButtonSurface = button
-            addSubview(container)
+            let glass = NSGlassEffectView(frame: bounds)
+            glass.cornerRadius = SwitcherMetrics.containerCornerRadius
+            backdrop = glass
         } else {
-            fallbackEffectView.material = style.effectMaterial
-            fallbackEffectView.appearance = style.effectAppearance
-            fallbackEffectView.blendingMode = .behindWindow
-            fallbackEffectView.state = .active
-            fallbackEffectView.frame = bounds
-            fallbackEffectView.autoresizingMask = [.width, .height]
-            addSubview(fallbackEffectView)
-
-            let selection = SwitcherPassthroughVisualEffectView(frame: .zero)
-            selection.material = .selection
-            selection.blendingMode = .withinWindow
-            selection.state = .active
-            selection.appearance = NSAppearance(named: style.isDark ? .darkAqua : .aqua)
-            selection.wantsLayer = true
-            selection.layer?.cornerRadius = SwitcherMetrics.selectionCornerRadius
-            selection.layer?.masksToBounds = true
-            selection.layer?.backgroundColor = style.fallbackSelectionBackground
-            selection.isHidden = true
-            selectionSurface = selection
-            addSubview(selection)
-
-            let button = SwitcherPassthroughVisualEffectView(frame: .zero)
-            button.material = .menu
-            button.blendingMode = .withinWindow
-            button.state = .active
-            button.wantsLayer = true
-            button.layer?.cornerRadius = SwitcherMetrics.groupingButtonSize / 2
-            button.layer?.masksToBounds = true
-            button.isHidden = true
-            groupingButtonSurface = button
-            addSubview(button)
+            let effect = NSVisualEffectView(frame: bounds)
+            effect.material = style.isDark ? .hudWindow : .menu
+            effect.blendingMode = .behindWindow
+            effect.state = .active
+            backdrop = effect
         }
+        backdrop.appearance = NSAppearance(named: style.isDark ? .darkAqua : .aqua)
+        backdrop.autoresizingMask = [.width, .height]
+        addSubview(backdrop)
+
+        panelGradient.colors = style.panelColors
+        panelGradient.startPoint = .zero
+        panelGradient.endPoint = CGPoint(x: 1, y: 1)
+        layer?.addSublayer(panelGradient)
     }
 
     /// `OverlayPanel` is a `.nonactivatingPanel` that never becomes key (Task 17) — without this
@@ -605,8 +448,12 @@ final class SwitcherView: NSView {
         }
         let size = CGSize(width: placementSize.width, height: layout.contentSize.height)
         setFrameSize(size)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        panelGradient.frame = bounds
+        CATransaction.commit()
         let gridTop = SwitcherMetrics.containerPadding + SwitcherMetrics.searchBarHeight
-            + SwitcherMetrics.headerGridSpacing - SwitcherMetrics.selectionExpansion
+            + SwitcherMetrics.headerGridSpacing
         headerView.frame = CGRect(x: 0, y: 0, width: size.width, height: gridTop)
         gridScrollView.frame = CGRect(x: 0, y: gridTop, width: size.width, height: max(0, size.height - gridTop))
         gridDocument.setFrameSize(CGSize(width: size.width, height: max(0, layout.fullHeight - gridTop)))
@@ -618,7 +465,7 @@ final class SwitcherView: NSView {
                 ? String(localized: "No windows in this scope")
                 : String(localized: "No matching windows")
             emptyLabel.frame = CGRect(
-                x: 0, y: gridTop + SwitcherMetrics.selectionExpansion,
+                x: 0, y: gridTop,
                 width: size.width, height: SwitcherMetrics.searchTextHeight
             )
         }
@@ -641,7 +488,7 @@ final class SwitcherView: NSView {
             let col = i % columns
             let origin = CGPoint(
                 x: SwitcherMetrics.containerPadding + CGFloat(col) * style.cardStride.width,
-                y: SwitcherMetrics.selectionExpansion + CGFloat(row) * style.cardStride.height
+                y: CGFloat(row) * style.cardStride.height
             )
             let cardFrame = CGRect(origin: origin, size: style.cardSize)
             usedIDs.insert(window.id)
@@ -677,10 +524,6 @@ final class SwitcherView: NSView {
             ))
         }
 
-        selectionOutlineLayer.contentsScale = screen.backingScaleFactor
-        let accent = NSColor.controlAccentColor.withAlphaComponent(0.90).cgColor
-        selectionOutlineLayer.borderColor = accent
-        selectionOutlineLayer.shadowColor = accent
         updateSelection(selected)
 
         // Drop cards for windows that fell out of the list (closed, or simply not part of this
@@ -709,109 +552,69 @@ final class SwitcherView: NSView {
         groupingByApplication: Bool,
         showsGroupingToggle: Bool
     ) {
+        let padding = SwitcherMetrics.containerPadding
+        let buttonSize = SwitcherMetrics.groupingButtonSize
+        let reserved = showsGroupingToggle ? buttonSize + SwitcherMetrics.groupingButtonGap : 0
+        let field = CGRect(x: padding, y: padding,
+                           width: max(0, contentWidth - 2 * padding - reserved),
+                           height: SwitcherMetrics.searchBarHeight)
+        let inset = SwitcherMetrics.searchBarHorizontalInset
+        let icon = CGRect(x: field.minX + inset, y: field.midY - 8, width: 16, height: 16)
+        let textX = icon.maxX + 6
+        let textWidth = max(0, field.maxX - inset - textX)
+        let color = query.isEmpty ? style.secondaryTextColor : style.primaryTextColor
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        searchField.frame = field
+        searchIcon.frame = icon
+        searchIcon.contentTintColor = NSColor(cgColor: color)
         searchTextLayer.contentsScale = contentsScale
+        searchTextLayer.frame = CGRect(x: textX, y: field.midY - SwitcherMetrics.searchTextHeight / 2,
+                                       width: textWidth, height: SwitcherMetrics.searchTextHeight)
+        let hint = textWidth < 115 ? String(localized: "Search") : String(localized: "Type to search…")
+        searchTextLayer.string = query.isEmpty ? hint : query
+        searchTextLayer.foregroundColor = color
+        searchTextLayer.truncationMode = query.isEmpty ? .end : .start
 
-        let barWidth = contentWidth - SwitcherMetrics.containerPadding * 2
-        let buttonReservation = showsGroupingToggle
-            ? SwitcherMetrics.groupingButtonSize + SwitcherMetrics.groupingButtonTrailingInset
-            : 0
-        searchTextLayer.frame = CGRect(
-            x: SwitcherMetrics.containerPadding + SwitcherMetrics.searchBarHorizontalInset,
-            y: SwitcherMetrics.containerPadding
-                + (SwitcherMetrics.searchBarHeight - SwitcherMetrics.searchTextHeight) / 2,
-            width: max(0, barWidth - SwitcherMetrics.searchBarHorizontalInset * 2 - buttonReservation),
-            height: SwitcherMetrics.searchTextHeight
-        )
-        if query.isEmpty {
-            searchTextLayer.string = String(localized: "Type to search…")
-            searchTextLayer.foregroundColor = style.searchPlaceholderColor
-        } else {
-            searchTextLayer.string = query
-            searchTextLayer.foregroundColor = style.searchQueryColor
-        }
-
+        groupingEnabled = groupingByApplication
+        groupingKey.isHidden = !showsGroupingToggle
         groupingButton.isHidden = !showsGroupingToggle
-        groupingButtonSurface?.isHidden = !showsGroupingToggle
         guard showsGroupingToggle else {
             groupingButtonInteractionState = .idle
-            groupingButton.resetInteractionState()
             return
         }
-        let buttonFrame = CGRect(
-            x: contentWidth - SwitcherMetrics.containerPadding - SwitcherMetrics.groupingButtonSize,
-            y: SwitcherMetrics.containerPadding
-                + (SwitcherMetrics.searchBarHeight - SwitcherMetrics.groupingButtonSize) / 2,
-            width: SwitcherMetrics.groupingButtonSize,
-            height: SwitcherMetrics.groupingButtonSize
-        )
-        groupingButton.frame = buttonFrame
-        groupingButtonSurface?.frame = buttonFrame
-
-        let symbolName = groupingByApplication ? "macwindow.on.rectangle" : "macwindow"
-        let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
-        groupingButton.image = symbol?.withSymbolConfiguration(
-            NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-        )
-        groupingButton.contentTintColor = style.isDark
-            ? NSColor.white.withAlphaComponent(0.82)
-            : NSColor.black.withAlphaComponent(0.76)
-        groupingButton.toolTip = groupingByApplication
+        // 点击会在按下状态重排面板，先还原键程再计算新位置。
+        groupingKey.transform = CATransform3DIdentity
+        groupingButton.layer?.transform = CATransform3DIdentity
+        groupingButton.frame = CGRect(x: field.maxX + SwitcherMetrics.groupingButtonGap,
+                                      y: padding, width: buttonSize, height: buttonSize)
+        groupingKey.frame = groupingButton.frame.insetBy(dx: 0, dy: 1).offsetBy(dx: 0, dy: -1)
+        let symbolName = groupingEnabled ? "macwindow.on.rectangle" : "macwindow"
+        groupingButton.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+        groupingButton.symbolConfiguration = .init(pointSize: 14, weight: .medium)
+        groupingButton.toolTip = groupingEnabled
             ? String(localized: "Show individual windows")
             : String(localized: "Group windows by application")
         groupingButton.setAccessibilityLabel(groupingButton.toolTip)
-        updateGroupingButtonInteraction(groupingButtonInteractionState, animated: false)
+        updateGroupingButtonInteraction(groupingButtonInteractionState)
     }
 
-    private func updateGroupingButtonInteraction(
-        _ state: SwitcherGroupingButton.InteractionState,
-        animated: Bool = true
-    ) {
-        let scale: CGFloat
-        let surfaceAlpha: CGFloat
-        let contentAlpha: CGFloat
-        let tint: NSColor
-
-        switch state {
-        case .idle:
-            scale = 1
-            surfaceAlpha = 0.72
-            contentAlpha = 0.76
-            tint = style.glassTintColor
-        case .hovered:
-            scale = 1.06
-            surfaceAlpha = 1
-            contentAlpha = 0.94
-            tint = style.isDark
-                ? NSColor.white.withAlphaComponent(0.12)
-                : NSColor.black.withAlphaComponent(0.07)
-        case .pressed:
-            scale = 0.92
-            surfaceAlpha = 1
-            contentAlpha = 1
-            tint = style.isDark
-                ? NSColor.white.withAlphaComponent(0.18)
-                : NSColor.black.withAlphaComponent(0.12)
-        }
-
-        if #available(macOS 26.0, *), let glass = groupingButtonSurface as? NSGlassEffectView {
-            glass.tintColor = tint
-        } else {
-            groupingButtonSurface?.layer?.backgroundColor = tint.cgColor
-        }
-        groupingButtonSurface?.alphaValue = surfaceAlpha
-        groupingButton.contentTintColor = (
-            style.isDark ? NSColor.white : NSColor.black
-        ).withAlphaComponent(contentAlpha)
-
+    private func updateGroupingButtonInteraction(_ state: SwitcherButton.InteractionState) {
+        let pressed = state == .pressed
+        let active = groupingEnabled || state != .idle
+        let accent = style.isDark
+            ? NSColor(srgbRed: 1, green: 0.74, blue: 0.37, alpha: 1)
+            : NSColor(srgbRed: 0.6, green: 0.31, blue: 0.04, alpha: 1)
+        groupingButton.contentTintColor = active ? accent : NSColor(cgColor: style.secondaryTextColor)
         CATransaction.begin()
-        CATransaction.setDisableActions(!animated)
-        if animated {
-            CATransaction.setAnimationDuration(0.12)
-            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
-        }
-        let transform = CATransform3DMakeScale(scale, scale, 1)
-        groupingButton.layer?.transform = transform
-        groupingButtonSurface?.layer?.transform = transform
+        CATransaction.setDisableActions(true)
+        groupingKey.backgroundColor = active
+            ? accent.withAlphaComponent(pressed ? 0.25 : 0.16).cgColor : style.searchFill
+        groupingKey.shadowOpacity = pressed ? 0 : (style.isDark ? 0.50 : 0.23)
+        groupingKey.transform = CATransform3DMakeTranslation(0, pressed ? 2 : 0, 0)
+        groupingButton.layer?.transform = CATransform3DMakeTranslation(0, pressed ? 1 : -1, 0)
         CATransaction.commit()
     }
 
@@ -825,26 +628,16 @@ final class SwitcherView: NSView {
 
     func updateSelection(_ selected: Int, reveal: Bool = true) {
         if lastHoverIndex != selected { lastHoverIndex = nil }
-        guard cardRegions.indices.contains(selected) else {
-            selectionSurface?.isHidden = true
-            selectionOutlineLayer.isHidden = true
-            return
+        let region = cardRegions.indices.contains(selected) ? cardRegions[selected] : nil
+        let card = region.flatMap { cardLayers[$0.closeTarget.id] }
+        if selectedCard !== card {
+            selectedCard?.setSelected(false)
+            card?.setSelected(true)
+            selectedCard = card
         }
-        let frame = cardRegions[selected].frame.insetBy(
-            dx: -SwitcherMetrics.selectionExpansion,
-            dy: -SwitcherMetrics.selectionExpansion
-        )
-        if reveal && !gridDocument.visibleRect.contains(frame) {
-            gridDocument.scrollToVisible(frame)
+        if reveal, let region, !gridDocument.visibleRect.contains(region.frame) {
+            gridDocument.scrollToVisible(region.frame)
         }
-        selectionSurface?.frame = frame
-        selectionSurface?.isHidden = false
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        selectionOutlineLayer.frame = frame
-        selectionOutlineLayer.isHidden = false
-        CATransaction.commit()
     }
 
     // MARK: - Adaptive layout math (pure, testable)
@@ -891,7 +684,7 @@ final class SwitcherView: NSView {
         // Exact fit around the cards actually placed: `columns` cards across / `rows` cards down,
         // minus the one trailing inter-card gap neither axis needs (nothing follows the last
         // card), plus the container's own padding on both sides, the search bar band, and the
-        // deliberate breathing room between the header and the selected card's expanded bounds.
+        // deliberate breathing room between the header and the first row.
         let width = CGFloat(columns) * style.cardStride.width - SwitcherMetrics.cardSpacing + SwitcherMetrics.containerPadding * 2
         let height = CGFloat(rows) * style.cardStride.height - SwitcherMetrics.cardSpacing
             + SwitcherMetrics.containerPadding * 2 + SwitcherMetrics.searchBarHeight
@@ -1003,26 +796,24 @@ final class SwitcherView: NSView {
         if closeButton == nil {
             let label = String(format: String(localized: "Close window “%@”"), region.name)
             let button = SwitcherButton(frame: .zero)
-            button.isBordered = false
-            button.refusesFirstResponder = true
-            button.imagePosition = .imageOnly
             button.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: nil)
-            button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
-                .applying(.init(paletteColors: [.black, .systemRed]))
+            button.onInteractionStateChange = { [weak button] state in
+                let fill = state == .idle ? NSColor(white: 0.28, alpha: 0.91) : .systemRed
+                button?.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+                    .applying(.init(paletteColors: [.white, fill]))
+            }
+            button.onInteractionStateChange?(.idle)
             button.toolTip = label
             button.setAccessibilityLabel(label)
-            button.target = self
-            button.action = #selector(closeHoveredWindow(_:))
+            button.onPress = { [weak self, weak button] in
+                // Searching or regrouping can replace the button during a press.
+                guard let self, let button, button === self.closeButton, let target = self.closeTarget else { return }
+                self.onClose?(target)
+            }
             cardHostView.addSubview(button)
             closeButton = button
         }
         closeButton?.frame = CGRect(origin: region.frame.origin, size: CGSize(width: 24, height: 24))
-    }
-
-    @objc private func closeHoveredWindow(_ sender: NSButton) {
-        // A search or grouping change during a press can replace the button under the pointer.
-        guard sender === closeButton, let closeTarget else { return }
-        onClose?(closeTarget)
     }
 
     // MARK: - Mouse-screen detection
