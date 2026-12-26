@@ -5,7 +5,8 @@
 <h1 align="center">Napoleon</h1>
 
 <p align="center">
-  Use <kbd>⌘</kbd> <kbd>Tab</kbd> to switch between individual windows on macOS.
+  Switch between individual windows on macOS with <kbd>⌘</kbd> <kbd>Tab</kbd>.<br>
+  Type to find a window or <a href="#tile-two-windows-side-by-side">place two windows side by side</a>.
 </p>
 
 <p align="center">
@@ -23,8 +24,9 @@
 </p>
 
 Two images are open in Preview. To go straight to **Sonoma.heic**, hold <kbd>⌘</kbd>,
-press <kbd>Tab</kbd>, type `son`, then release <kbd>⌘</kbd>.
-You can search by window title, app name, or Pinyin. Try `gouwu` to find **购物清单**.
+press <kbd>Tab</kbd>, type `son`, then release <kbd>⌘</kbd>. The gold highlight
+shows which window you’ll switch to. You can search by title, app name, or Pinyin.
+Try `gouwu` to find **购物清单**.
 
 ## Get started
 
@@ -48,15 +50,39 @@ Keep <kbd>⌘</kbd> held to browse.
 | Browse the current app’s windows | <kbd>⌘</kbd> <kbd>&#96;</kbd> (backtick) |
 | Move forward or backward | <kbd>Tab</kbd> or <kbd>⇧</kbd> <kbd>Tab</kbd> |
 | Move around the grid | Arrow keys |
-| Choose a window | Release <kbd>⌘</kbd> or click a card |
+| Choose a window | Release <kbd>⌘</kbd> or click the center of a card |
 | Cancel | <kbd>Esc</kbd> |
 
-**Group by app.** Click the button next to the search field to stack windows by app.
-With a stack selected, keep holding <kbd>⌘</kbd> and press <kbd>&#96;</kbd> to cycle through its windows.
+**Group by app.** Click the button beside the search field. Each app gets one card,
+with its previews fanned out behind the front window. Select a stack, keep holding
+<kbd>⌘</kbd>, and press <kbd>&#96;</kbd> to cycle through its windows.
 
 **Close a window.** Hover over a card and click **×** to close just the window shown.
 Right-click a stack to see how many windows would close together.
 **Close all windows** includes windows hidden by your search.
+
+## Tile two windows side by side
+
+To put a photo next to your notes, open **Settings → Appearance** and turn on
+**Click card edges to tile windows**. It’s off by default.
+
+1. Hold <kbd>⌘</kbd> and press <kbd>Tab</kbd>.
+2. Hover over either edge of **Sonoma.heic** and click the gold half-screen icon.
+3. Open the switcher again and click the opposite edge of **Color Notes.rtf**.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/tiling-dark.png">
+    <img src="assets/readme/tiling-light.png" width="580" alt="A gold half-screen icon on the edge of the Sonoma.heic card shows where the window will go.">
+  </picture>
+</p>
+
+Click anywhere in the left or right quarter of a card to fill that half of the
+window’s current display. Click the middle half or release <kbd>⌘</kbd> to switch
+without moving the window. In a stack, only the front window moves.
+
+**Screen margin** leaves 8 px around the outside by default. You can set it to
+1–20 px. The two windows meet in the middle.
 
 ## Customize the switcher
 
@@ -69,12 +95,21 @@ In **Settings → Appearance**, preview different card sizes, group windows, hid
 or match the system appearance. **Display delay** controls how long you can hold the
 shortcut before the switcher appears. The default is 100 ms.
 
+**Hold <kbd>⌘</kbd> in Settings** to reveal shortcuts. Press <kbd>⌘</kbd> <kbd>2</kbd>
+to open **Appearance**, then <kbd>⌘</kbd> <kbd>E</kbd> to toggle tiling.
+With tiling on, use <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>←</kbd> or
+<kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>→</kbd> to adjust the margin one pixel at a time.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/appearance-dark.png">
-    <img src="assets/readme/appearance-light.png" width="480" alt="Napoleon’s Appearance settings with two Safari windows grouped in the preview, medium cards, and a 100 ms display delay.">
+    <img src="assets/readme/appearance-light.png" width="480" alt="Appearance settings with tiling enabled and shortcut hints beside the tabs, switches, sliders, and thumbnail cache menu.">
   </picture>
 </p>
+
+In a settings menu, press the number beside an option to select it. You can also
+use <kbd>↑</kbd> and <kbd>↓</kbd> to browse, <kbd>Return</kbd> to confirm,
+or <kbd>Esc</kbd> to leave the setting unchanged.
 
 Choose English, 简体中文, 繁體中文, or 日本語 in **Settings → General**.
 You can also read the website in
@@ -103,6 +138,7 @@ include search text and window titles or cached previews. Review the ZIP before 
 <summary>Known limitations with Spaces, displays, and some apps</summary>
 
 - If Accessibility can’t reach a window on another Space, Napoleon may bring the app forward without focusing that specific window.
+- Full-screen windows and fixed-size windows can’t be tiled. Some apps also set a minimum width larger than half the display.
 - With a second display in full screen, the desktop window list can go stale until you visit a desktop again.
 - Some Java and SDL apps expose incomplete window information to Accessibility.
 - Some window and Space operations use private macOS APIs. Their behavior can change with macOS updates.
