@@ -52,6 +52,34 @@ import Testing
         #expect(WindowEnumerator.validatedElements([valid] as CFArray)?.count == 1)
     }
 
+    @Test func unlistedMainWindowRequiresMatchingOwnerAndConfirmedOtherSpace() throws {
+        let pid: ProcessID = 420001
+        let main = window(8, pid: pid)
+        let handle = AXUIElementCreateApplication(pid)
+        let empty = WindowEnumerator.AppEnumerationResult(
+            pid: pid, windows: [], handles: [:], suppressedWindows: [], suppressionIsComplete: true,
+            failure: nil, unlistedMainWindow: (main, handle)
+        )
+        func result(owner: ProcessID?, onScreen: Bool = false, current: Bool?) throws -> WindowEnumerator.AppEnumerationResult {
+            let layers = owner.map {
+                WindowLayerSnapshot(switchableWindows: [8: $0], onScreenWindowIDs: onScreen ? [8] : [])
+            }
+            var app = try #require(WindowEnumerator.merge(appResults: [empty], windowLayerSnapshot: layers).appResults.first)
+            app.includeOtherSpaceMainWindow(layerSnapshot: layers) { _ in current.map { ($0, false, false) } }
+            return app
+        }
+        let recovered = try result(owner: pid, current: false)
+        #expect(recovered.windows.map(\.id) == [main.id])
+        #expect(recovered.windows.first?.isOnCurrentSpace == false)
+        #expect(recovered.handles[8] == handle)
+        for rejected in try [result(owner: nil, current: false), result(owner: pid + 1, current: false),
+                             result(owner: pid, onScreen: true, current: false), result(owner: pid, current: true),
+                             result(owner: pid, current: nil)] {
+            #expect(rejected.windows.isEmpty)
+            #expect(rejected.handles.isEmpty)
+        }
+    }
+
     @MainActor @Test func unresolvedWindowMakesOnlyItsOwnApplicationPositiveOnly() {
         let pid: ProcessID = 420001
         let app = WindowEnumerator.AppSnapshot(pid: pid, appName: "QA", appBundleID: nil, isHiddenApp: false)

@@ -39,11 +39,8 @@ enum WindowFocuser {
             let unminimizeError = AXUIElementSetAttributeValue(
                 element, kAXMinimizedAttribute as CFString, kCFBooleanFalse
             )
-            if unminimizeError == .invalidUIElement {
-                return false // 窗口在这两次 AX 调用之间已经被关闭
-            }
-            // 其它错误（比如该 App 一时不响应）不是致命的——继续走后续步骤，最终仍以
-            // 「能否 activate」为准判定整体成功与否。
+            // 仅激活 App 可能切到另一扇窗口，不能据此把仍最小化的目标记为已恢复。
+            guard unminimizeError == .success else { return false }
         }
 
         // 2. 抬升——把窗口在其所属 App 内部前置。

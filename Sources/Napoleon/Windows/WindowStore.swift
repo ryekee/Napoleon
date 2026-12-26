@@ -161,7 +161,7 @@ final class WindowStore {
         if !inactiveTabs.isEmpty {
             windows.removeAll { inactiveTabs.contains(WindowCloseTarget($0)) }
         }
-        if !includesOtherSpaces(), let allowed = fullscreenEscapeWindowIDs {
+        if let allowed = fullscreenEscapeWindowIDs, !includesOtherSpaces() {
             windows.removeAll { !$0.isOnCurrentSpace && !$0.isFullscreen && !allowed.contains($0.id) }
         }
         return (windows, handles, currentSpaceIsFullscreen)
@@ -231,8 +231,8 @@ final class WindowStore {
 
     /// 精确窗口聚焦已经成功时立即提交 MRU，不依赖稍后是否送达 App 激活通知。
     func recordCommittedFocus(_ id: WindowID) {
-        guard registry.window(id) != nil else { return }
-        reduceFocusChange(to: id)
+        guard let window = registry.window(id) else { return }
+        recordFocus(window)
     }
 
     /// 没有句柄时只接受 App 激活后的精确 AX 焦点；读不到就等待通知/审计，绝不猜窗口。
@@ -301,7 +301,7 @@ final class WindowStore {
             guard let pid = knownWindows[id] else { return nil }
             return WindowHandle(id: id, pid: pid, element: element)
         }
-        async let axTask = enumerator.enumerateAll()
+        async let axTask = enumerator.enumerateAll(knownPIDs: Set(knownWindows.values))
         async let contentTask = Self.fetchShareableContent()
         async let livenessTask = Self.probeWindowLiveness(handleProbes)
         let (axResult, content, liveness) = await (axTask, contentTask, livenessTask)
@@ -322,20 +322,19 @@ final class WindowStore {
         }
         let screenWindows = content.map(screenLister.windows(from:)) ?? []
         let hasTopology = spaceClassifier.refresh()
-        if hasTopology {
-            currentSpaceIsFullscreen = spaceClassifier.currentSpaceIsFullscreen
-            if !currentSpaceIsFullscreen, !spaceClassifier.currentSpaceIDs.isEmpty {
-                lastDesktopSpaceIDs = spaceClassifier.currentSpaceIDs
-            }
-        }
+        let restrictToPreviousDesktop = hasTopology ? updateDesktopHistory() : false
 
         let spaceIDs = SpaceClassifier.queryForAudit(spaceClassifier.spaceIDs)
+        func membership(_ id: WindowID) -> SpaceClassifier.Membership? {
+            guard hasTopology else { return nil }
+            return spaceClassifier.membership(spaceIDs: spaceIDs(id), previousDesktops: lastDesktopSpaceIDs)
+        }
         var presence = WindowLayerSnapshot.presence(
             layerSnapshot: axResult.windowLayerSnapshot,
             knownWindows: knownWindows,
             liveness: liveness
         )
-        for result in axResult.appResults.sorted(by: { $0.pid < $1.pid }) {
+        for var result in axResult.appResults.sorted(by: { $0.pid < $1.pid }) {
             guard Self.auditResultIsCurrent(
                 capturedEnvironment: capturedEnvironmentEpoch,
                 currentEnvironment: environmentEpoch,
@@ -346,6 +345,7 @@ final class WindowStore {
                 continue
             }
             observer.registerApp(pid: result.pid)
+            result.includeOtherSpaceMainWindow(layerSnapshot: axResult.windowLayerSnapshot, membership: membership)
             apply(result, presence: &presence) { id in
                 hasTopology && axResult.windowLayerSnapshot?.switchableWindows[id] == result.pid
                     && spaceIDs(id)?.isEmpty == true
@@ -364,11 +364,8 @@ final class WindowStore {
             screenWindows: screenWindows,
             presence: presence,
             capturedMembershipEpochs: capturedMembershipEpochs,
-            restrictToPreviousDesktop: hasTopology && currentSpaceIsFullscreen && !includesOtherSpaces()
-                && !lastDesktopSpaceIDs.isDisjoint(with: spaceClassifier.allSpaceIDs),
-            membership: { id in
-                hasTopology ? spaceClassifier.membership(spaceIDs: spaceIDs(id), previousDesktops: lastDesktopSpaceIDs) : nil
-            }
+            restrictToPreviousDesktop: restrictToPreviousDesktop,
+            membership: membership
         )
         pruneTerminatedTargets()
         trimMappingsToRegistry()
@@ -378,6 +375,16 @@ final class WindowStore {
             _ = repairFocusedWindow(pid: pid, app: frontmost)
         }
         onWindowListChange?()
+    }
+
+    /// 只在取得完整拓扑后调用。返回是否有可供全屏切回的桌面，开关留给 snapshot() 实时判断。
+    func updateDesktopHistory() -> Bool {
+        currentSpaceIsFullscreen = spaceClassifier.currentSpaceIsFullscreen
+        if !currentSpaceIsFullscreen {
+            lastDesktopSpaceIDs = spaceClassifier.currentSpaceIDs
+            return false
+        }
+        return !lastDesktopSpaceIDs.isDisjoint(with: spaceClassifier.allSpaceIDs)
     }
 
     func apply(
@@ -414,7 +421,6 @@ final class WindowStore {
                 }
             }
             if let isHidden { window.isHiddenApp = isHidden }
-            window.isOnCurrentSpace = true
             return window
         }
         registry.applySemanticAudit(
@@ -649,6 +655,8 @@ final class WindowStore {
         guard let pid = registry.window(id)?.pid else { return }
         auditChanges?[pid, default: .init()].minimized.insert(id)
         registry.updateMinimized(id, isMinimized: isMinimized)
+        // 同一 App 内手动恢复时，焦点通知可能先到且没有 App 激活事件。用实际前台窗口校准顺序。
+        if !isMinimized { scheduleAudit() }
     }
 
     func recordHidden(pid: ProcessID, isHidden: Bool) {
@@ -703,8 +711,13 @@ final class WindowStore {
             registerHandle(verifiedElement, for: id)
             auditChanges?[pid, default: .init()].refreshedHandles.insert(id)
         }
-        // 隐藏后的 App 内部焦点通知不能代替取消隐藏通知。
-        guard auditChanges?[pid]?.hidden != true else { return }
+        // 后台 App 也会发内部焦点通知。它不能证明窗口已恢复，或用户已切换到该桌面。
+        guard !window.isHiddenApp, !window.isMinimized, auditChanges?[pid]?.hidden != true else { return }
+        recordFocus(window)
+    }
+
+    private func recordFocus(_ window: WindowInfo) {
+        let id = window.id
         if inactiveTabs.remove(WindowCloseTarget(window)) != nil { scheduleAudit() }
         if let previous = lastFocusedID,
            previous != id,
@@ -712,7 +725,7 @@ final class WindowStore {
             thumbnails?.schedulePrewarm(previous)
         }
         lastFocusedID = id
-        auditChanges?[pid, default: .init()].focused.insert(id)
+        auditChanges?[window.pid, default: .init()].focused.insert(id)
         registry.recordFocus(id)
     }
 
@@ -817,6 +830,9 @@ final class WindowStore {
     }
 
     private func registerHandle(_ element: AXUIElement, for id: WindowID) {
+        if let pid = registry.window(id)?.pid {
+            observer.registerWindow(element, pid: pid)
+        }
         removeHandle(id)
         handles[id] = element
         reverse[AXUIElementKey(element: element)] = id

@@ -310,6 +310,12 @@ final class AXObserverController {
         }
     }
 
+    /// AXWindows 漏列的窗口不会经过 registerExistingWindows，补录句柄时也要跟踪后续变化。
+    func registerWindow(_ window: AXUIElement, pid: ProcessID) {
+        guard let appState = appStates[pid] else { return }
+        registerWindowLevelNotifications(for: window, appState: appState)
+    }
+
     /// 对单个窗口元素注册全部窗口级通知；用 `registeredWindows` 做去重，避免同一个窗口（比如
     /// `kAXWindowCreatedNotification` 和 start() 时的枚举撞上同一个元素的极端情况）被重复注册。
     private func registerWindowLevelNotifications(for window: AXUIElement, appState: AppObserverState) {

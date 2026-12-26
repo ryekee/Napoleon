@@ -37,14 +37,14 @@ enum WindowApplicationIdentity {
             .filter { $0 > 0 })
     }
 
-    static func applications() -> [(pid: ProcessID, app: NSRunningApplication)] {
+    static func applications(windowOwners: Set<ProcessID> = ownerPIDs()) -> [(pid: ProcessID, app: NSRunningApplication)] {
         var result: [ProcessID: NSRunningApplication] = [:]
         for app in NSWorkspace.shared.runningApplications
             where app.canOwnApplicationWindows && app.processIdentifier > 0 {
             result[app.processIdentifier] = app
         }
         // Use the queried PID, never round-trip it through the broken application property.
-        for pid in ownerPIDs() where result[pid] == nil {
+        for pid in windowOwners where result[pid] == nil {
             guard let app = NSRunningApplication(processIdentifier: pid),
                   app.canOwnApplicationWindows, !app.isTerminated else { continue }
             result[pid] = app

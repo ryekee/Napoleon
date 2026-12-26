@@ -20,6 +20,28 @@ import Testing
         #expect(WindowFilter.apply(ws, mode: .allWindows, scope: .init()).map(\.id) == [2])
         #expect(WindowFilter.apply(ws, mode: .allWindows, scope: .init(includeOtherSpaces: true)).map(\.id) == [1, 2])
     }
+
+    @Test func overlappingStatesRequireEveryApplicableSwitch() {
+        let windows = [
+            w(1), w(2, minimized: true), w(3, hidden: true), w(4, minimized: true, hidden: true),
+            w(5, onCurrentSpace: false), w(6, minimized: true, onCurrentSpace: false),
+            w(7, hidden: true, onCurrentSpace: false), w(8, minimized: true, hidden: true, onCurrentSpace: false)
+        ]
+        let cases: [(ScopeOptions, [WindowID])] = [
+            (.init(), [1]),
+            (.init(includeMinimized: true), [1, 2]),
+            (.init(includeHiddenApps: true), [1, 3]),
+            (.init(includeMinimized: true, includeHiddenApps: true), [1, 2, 3, 4]),
+            (.init(includeOtherSpaces: true), [1, 5]),
+            (.init(includeOtherSpaces: true, includeMinimized: true), [1, 2, 5, 6]),
+            (.init(includeOtherSpaces: true, includeHiddenApps: true), [1, 3, 5, 7]),
+            (.init(includeOtherSpaces: true, includeMinimized: true, includeHiddenApps: true), Array(1...8))
+        ]
+        for (scope, expected) in cases {
+            #expect(WindowFilter.apply(windows, mode: .allWindows, scope: scope).map(\.id) == expected)
+            #expect(WindowFilter.apply(windows + [w(9, pid: 2)], mode: .currentApp(1), scope: scope).map(\.id) == expected)
+        }
+    }
     @Test func searchMatchesPinyin() {
         let m = WindowInfo(id: 1, pid: 1, appName: "备忘录", appBundleID: nil, title: "购物清单", pinyinTitle: "gou wu qing dan\ngouwuqingdan")
         #expect(WindowFilter.search([m], query: "gou wu").map(\.id) == [1])

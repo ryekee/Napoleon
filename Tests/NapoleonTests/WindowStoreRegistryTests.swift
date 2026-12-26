@@ -143,6 +143,33 @@ import Testing
         #expect(!classifier.currentSpaceIsFullscreen)
     }
 
+    @Test func fullscreenEscapeRespondsToScopeChangesWithoutAnotherAudit() throws {
+        let name = "napoleon.test.scope.\(UUID())"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.scope.includeOtherSpaces = true
+        let classifier = SpaceClassifier()
+        let store = WindowStore(initialState: .init(windows: [
+            window(1, pid: 651, onCurrentSpace: false),
+            window(2, pid: 651, onCurrentSpace: false)
+        ]), spaceClassifier: classifier, includesOtherSpaces: { settings.scope.includeOtherSpaces })
+        let desktop = ["id64": 1, "type": 0], other = ["id64": 2, "type": 0], full = ["id64": 3, "type": 4]
+        let spaces = [desktop, other, full]
+        try #require(classifier.refresh(from: [["Spaces": spaces, "Current Space": desktop]]))
+        #expect(!store.updateDesktopHistory())
+        try #require(classifier.refresh(from: [["Spaces": spaces, "Current Space": full]]))
+        store.applySurfaceMetadata(layerSnapshot: nil, screenWindows: [], presence: [:],
+            capturedMembershipEpochs: [:], restrictToPreviousDesktop: store.updateDesktopHistory(),
+            membership: { id in classifier.membership(spaceIDs: [Int(id)], previousDesktops: [1]) })
+
+        #expect(store.snapshot().windows.map(\.id) == [1, 2])
+        settings.scope.includeOtherSpaces = false
+        #expect(store.snapshot().windows.map(\.id) == [1])
+        settings.scope.includeOtherSpaces = true
+        #expect(store.snapshot().windows.map(\.id) == [1, 2])
+    }
+
     @Test func fullscreenEscapePreservesUnknownAndOnlyExcludesConfirmedOtherDesktops() {
         let store = WindowStore(initialState: .init(windows: (1...5).map {
             window(WindowID($0), pid: 651, onCurrentSpace: false)
@@ -262,6 +289,26 @@ import Testing
         #expect(store.snapshot().windows.map(\.id) == [2, 1])
         #expect(store.snapshot().windows.first?.isOnCurrentSpace == true)
         #expect(store.diagnosticState().mru.order == [2, 1, 3])
+    }
+
+    @Test(arguments: [(true, false), (false, true), (true, true)])
+    func internalFocusCannotRestoreAnUnavailableWindowBetweenAudits(minimized: Bool, hidden: Bool) {
+        let pid: ProcessID = 420001
+        let store = WindowStore(initialState: .init(windows: [
+            window(1, pid: pid + 1), window(2, pid: pid, onCurrentSpace: false)
+        ]))
+        store.recordMinimized(2, isMinimized: minimized)
+        store.recordHidden(pid: pid, isHidden: hidden)
+        let before = store.diagnosticState()
+
+        store.reduceFocusChange(to: 2)
+
+        #expect(store.diagnosticState() == before)
+        store.recordHidden(pid: pid, isHidden: false)
+        store.recordMinimized(2, isMinimized: false)
+        store.reduceFocusChange(to: 2)
+        #expect(store.snapshot().windows.first?.id == 2)
+        #expect(store.snapshot().windows.first?.isOnCurrentSpace == true)
     }
 
     @Test func recentAppHideSurvivesStaleOnScreenAndAppliesToNewTargets() throws {

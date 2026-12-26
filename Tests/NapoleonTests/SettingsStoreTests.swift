@@ -24,6 +24,22 @@ import Foundation
         #expect(store2.showDelayMs == 250)
     }
 
+    @Test func scopeSwitchesPersistIndependently() {
+        let (defaults, name) = makeSuite()
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        let settings = SettingsStore(defaults: defaults)
+        settings.scope.includeMinimized = true
+        #expect(SettingsStore(defaults: defaults).scope == .init(includeMinimized: true))
+        settings.scope.includeHiddenApps = true
+        settings.scope.includeOtherSpaces = true
+        #expect(SettingsStore(defaults: defaults).scope == .init(
+            includeOtherSpaces: true, includeMinimized: true, includeHiddenApps: true
+        ))
+        settings.scope.includeMinimized = false
+        #expect(SettingsStore(defaults: defaults).scope == .init(includeOtherSpaces: true, includeHiddenApps: true))
+    }
+
     @Test func persistsAllWindowsChordAcrossInstances() {
         let (defaults, name) = makeSuite()
         defer { defaults.removePersistentDomain(forName: name) }

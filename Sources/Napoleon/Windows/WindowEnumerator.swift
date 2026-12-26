@@ -47,8 +47,11 @@ final class WindowEnumerator: Sendable {
     }
 
     /// 全量枚举。后台并发执行，返回窗口列表 + AXUIElement 句柄映射（按 WindowID）。
-    func enumerateAll() async -> EnumerationResult {
-        let snapshots = Self.snapshotRunningApplications()
+    func enumerateAll(knownPIDs: Set<ProcessID> = []) async -> EnumerationResult {
+        let owners = WindowApplicationIdentity.ownerPIDs()
+        let snapshots = Self.snapshotRunningApplications(windowOwners: owners)
+        // 复用进程枚举的窗口归属快照，避免为没有窗口的后台服务探测主窗口。
+        let unregisteredOwners = owners.subtracting(knownPIDs)
         var appResults: [AppEnumerationResult] = []
 
         // 捕获 self（Sendable，无可变状态）而不是像早前版本那样把 resolver/pinyinEnabled
@@ -58,7 +61,7 @@ final class WindowEnumerator: Sendable {
         await withTaskGroup(of: AppEnumerationResult.self) { group in
             for snapshot in snapshots {
                 group.addTask {
-                    self.enumerateWindows(of: snapshot)
+                    self.enumerateWindows(of: snapshot, probeMainWindow: unregisteredOwners.contains(snapshot.pid))
                 }
             }
 
@@ -109,16 +112,31 @@ final class WindowEnumerator: Sendable {
 
     struct AppEnumerationResult: @unchecked Sendable {
         let pid: ProcessID
-        let windows: [WindowInfo]
-        let handles: [WindowID: AXUIElement]
+        private(set) var windows: [WindowInfo]
+        private(set) var handles: [WindowID: AXUIElement]
         let suppressedWindows: [SuppressedWindow]
         let suppressionIsComplete: Bool
         let failure: ApplicationFailure?
 
         var hasUnresolvedWindows = false
         var tabbedWindowIDs: Set<WindowID> = []
+        var unlistedMainWindow: (info: WindowInfo, element: AXUIElement)?
 
         var semanticIsComplete: Bool { failure == nil && !hasUnresolvedWindows }
+
+        mutating func includeOtherSpaceMainWindow(
+            layerSnapshot: WindowLayerSnapshot?,
+            membership: (WindowID) -> SpaceClassifier.Membership?
+        ) {
+            guard let main = unlistedMainWindow, windows.isEmpty, main.info.pid == pid,
+                  let layerSnapshot, layerSnapshot.switchableWindows[main.info.id] == pid,
+                  !layerSnapshot.onScreenWindowIDs.contains(main.info.id),
+                  membership(main.info.id)?.current == false else { return }
+            var window = main.info
+            window.isOnCurrentSpace = false
+            windows = [window]
+            handles[window.id] = main.element
+        }
     }
 
     static func merge(
@@ -139,7 +157,8 @@ final class WindowEnumerator: Sendable {
                 suppressionIsComplete: result.suppressionIsComplete,
                 failure: result.failure,
                 hasUnresolvedWindows: result.hasUnresolvedWindows,
-                tabbedWindowIDs: result.tabbedWindowIDs.intersection(ids)
+                tabbedWindowIDs: result.tabbedWindowIDs.intersection(ids),
+                unlistedMainWindow: result.unlistedMainWindow
             )
         }
         return EnumerationResult(
@@ -158,11 +177,11 @@ final class WindowEnumerator: Sendable {
         let isHiddenApp: Bool
     }
 
-    private static func snapshotRunningApplications() -> [AppSnapshot] {
+    private static func snapshotRunningApplications(windowOwners: Set<ProcessID>) -> [AppSnapshot] {
         // 常规 App + 可能临时拥有 Application Windows 的 accessory App。判据的完整理由见
         // `NSRunningApplication.canOwnApplicationWindows`——这条判据同时被 AX 观察者和前台 MRU 使用，
         // 三条入口必须同口径。
-        return WindowApplicationIdentity.applications()
+        return WindowApplicationIdentity.applications(windowOwners: windowOwners)
             .map {
                 AppSnapshot(
                     pid: $0.pid,
@@ -178,7 +197,7 @@ final class WindowEnumerator: Sendable {
     /// 单个 App 的枚举——这里发生的每一次 `AXUIElementCopyAttributeValue` 都是同步
     /// mach IPC，是唯一真正的「卡死点」，所以靠 `AXUIElementSetMessagingTimeout`
     /// 兜底；这层本身不额外套超时/重试，交给 messaging timeout 的语义处理。
-    private func enumerateWindows(of app: AppSnapshot) -> AppEnumerationResult {
+    private func enumerateWindows(of app: AppSnapshot, probeMainWindow: Bool) -> AppEnumerationResult {
         let axApp = AXUIElementCreateApplication(app.pid)
         AXUIElementSetMessagingTimeout(axApp, 0.5)
 
@@ -199,7 +218,22 @@ final class WindowEnumerator: Sendable {
             )
         }
 
-        return enumerateWindows(axWindows.map(inspect), of: app)
+        var result = enumerateWindows(axWindows.map(inspect), of: app)
+        // 冷启动时，另一桌面的 App 可能返回空 AXWindows，却仍提供真实的 AXMainWindow。
+        // 在后台读取候选。只有 WindowStore 核实窗口归属和桌面后才能纳入切换列表。
+        if probeMainWindow, axWindows.isEmpty,
+           let main = Self.elementAttribute(axApp, kAXMainWindowAttribute) {
+            let candidate = inspect(main)
+            var owner: pid_t = 0
+            if candidate.subrole == kAXStandardWindowSubrole,
+               AXUIElementGetPid(main, &owner) == .success, owner == app.pid,
+               let info = windowInfo(for: candidate, pid: app.pid, appName: app.appName,
+                                     appBundleID: app.appBundleID, isHiddenApp: app.isHiddenApp,
+                                     windowLayerSnapshot: nil) {
+                result.unlistedMainWindow = (info, main)
+            }
+        }
+        return result
     }
 
     /// 同一个 AX 元素的身份只读取一次，供 owner 匹配、过滤、登记共用。
