@@ -2,11 +2,35 @@ import AppKit
 import CryptoKit
 import Network
 import Sparkle
+import SwiftUI
 import Testing
 @testable import Napoleon
 
 @MainActor
 @Suite struct UpdateCheckerTests {
+    @Test func offerKeepsReturnAndEscapeActions() async throws {
+        let keys: [(String, UInt16, SPUUserUpdateChoice)] = [("\r", 36, .install), ("\u{1b}", 53, .dismiss)]
+        for (characters, code, expected) in keys {
+            var choices: [SPUUserUpdateChoice] = []
+            let host = NSHostingView(rootView: UpdateOffer(installed: "1.0", available: "1.1", notes: "") {
+                choices.append($0)
+            })
+            let panel = NSPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                                styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            defer { panel.close() }
+            panel.contentView = host
+            host.layoutSubtreeIfNeeded()
+            let event = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
+            ))
+            panel.sendEvent(event)
+            for _ in 0..<50 where choices.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(choices == [expected])
+        }
+    }
+
     @Test func applicationHasSignedDailyUpdatesConfigured() throws {
         let app = Bundle.main
         let checker = UpdateChecker(bundle: app)

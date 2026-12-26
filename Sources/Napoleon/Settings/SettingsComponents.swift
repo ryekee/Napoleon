@@ -8,6 +8,9 @@ enum SettingsPalette {
     static let secondary = adaptive(light: 0x686560, dark: 0xB9B6B0)
     static let accent = adaptive(light: 0x99500A, dark: 0xFFBC5F)
     static let tint = adaptive(light: 0xBF6C12, dark: 0xF5A738)
+    static let gold = adaptive(light: 0xF6B955, dark: 0xF1AE46)
+    static let goldEdge = adaptive(light: 0xBF6C12, dark: 0xA65A0A)
+    static let goldInk = Color(red: 0.25, green: 0.13, blue: 0.02)
 
     private static func adaptive(light: Int, dark: Int) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -29,6 +32,12 @@ enum SettingsIcon: String, CaseIterable {
             .scaledToFit()
             .frame(width: size, height: size)
             .accessibilityHidden(true)
+    }
+
+    var badge: some View {
+        image(size: 25)
+            .frame(width: 42, height: 42)
+            .background(SettingsPalette.tint.opacity(0.09), in: .rect(cornerRadius: 12))
     }
 }
 
@@ -158,6 +167,8 @@ struct SettingsActionButton<Label: View>: View {
 
 /// 与 AppKit 快捷键录制器共用键面的尺寸与颜色。
 enum SettingsKeycap {
+    enum Emphasis { case standard, selected, prominent }
+
     static let radius: CGFloat = 6
     static let depth: CGFloat = 1.5
     static let height: CGFloat = 25
@@ -175,6 +186,7 @@ enum SettingsKeycap {
 
 /// 焦点绑定在控件上。键盘和鼠标共用同一套键面反馈。
 private struct SettingsControlFeedback<Style: ButtonStyle>: ViewModifier {
+    var focus: FocusState<Bool>.Binding?
     let style: (Bool) -> Style
     @FocusState private var focused: Bool
     @State private var hovering = false
@@ -183,10 +195,11 @@ private struct SettingsControlFeedback<Style: ButtonStyle>: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        let highlighted = enabled && (hovering || (focused && activeState == .key))
+        let binding = focus ?? $focused
+        let highlighted = enabled && (hovering || (binding.wrappedValue && activeState == .key))
         content
             .buttonStyle(style(highlighted))
-            .focused($focused)
+            .focused(binding)
             .focusEffectDisabled()
             .onHover { hovering = $0 }
             .opacity(enabled ? 1 : 0.48)
@@ -195,30 +208,46 @@ private struct SettingsControlFeedback<Style: ButtonStyle>: ViewModifier {
 }
 
 extension View {
-    func keycapButton(selected: Bool = false) -> some View {
-        modifier(SettingsControlFeedback { KeycapButtonStyle(highlighted: $0, selected: selected) })
+    func keycapButton(_ emphasis: SettingsKeycap.Emphasis = .standard,
+                      focus: FocusState<Bool>.Binding? = nil) -> some View {
+        modifier(SettingsControlFeedback(focus: focus) { KeycapButtonStyle(highlighted: $0, emphasis: emphasis) })
     }
 }
 
 private struct KeycapButtonStyle: ButtonStyle {
     let highlighted: Bool
-    let selected: Bool
+    let emphasis: SettingsKeycap.Emphasis
+    @Environment(\.controlSize) private var controlSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         let active = highlighted || configuration.isPressed
+        let selected = emphasis == .selected
+        let prominent = emphasis == .prominent
+        let large = controlSize == .large
         let shape = RoundedRectangle(cornerRadius: SettingsKeycap.radius, style: .continuous)
         configuration.label
-            .font(SettingsKeycap.font)
-            .foregroundStyle(active || selected ? SettingsPalette.accent : .primary)
-            .frame(height: SettingsKeycap.height)
+            .font(large ? .system(size: 13, weight: .medium) : SettingsKeycap.font)
+            .fontWeight(prominent ? .semibold : nil)
+            .foregroundStyle(prominent ? SettingsPalette.goldInk : active || selected ? SettingsPalette.accent : .primary)
+            .padding(.horizontal, large ? 12 : 0)
+            .frame(minWidth: large ? 72 : nil)
+            .frame(height: large ? 29 : SettingsKeycap.height)
             .background {
-                shape.fill(SettingsPalette.surface)
-                shape.fill(SettingsKeycap.face(active: active || selected))
-                if selected { shape.fill(SettingsPalette.tint.opacity(active ? 0.16 : 0.07)) }
+                if prominent {
+                    shape.fill(SettingsPalette.gold.gradient)
+                    shape.fill(.white.opacity(active ? 0.22 : 0))
+                } else {
+                    shape.fill(SettingsPalette.surface)
+                    shape.fill(SettingsKeycap.face(active: active || selected))
+                    if selected { shape.fill(SettingsPalette.tint.opacity(active ? 0.16 : 0.07)) }
+                }
             }
             .offset(y: configuration.isPressed ? SettingsKeycap.depth : 0)
-            .background(shape.fill(SettingsKeycap.edge(active: active || selected)).offset(y: SettingsKeycap.depth))
+            .background {
+                shape.fill(prominent ? SettingsPalette.goldEdge : SettingsKeycap.edge(active: active || selected))
+                    .offset(y: SettingsKeycap.depth)
+            }
             .padding(.bottom, SettingsKeycap.depth)
             .contentShape(.rect)
             .compositingGroup()

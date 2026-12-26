@@ -44,10 +44,13 @@ struct OnboardingView: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .background {
-            RadialGradient(colors: [.orange.opacity(0.10), .clear], center: .top,
+            RadialGradient(colors: [SettingsPalette.tint.opacity(0.10), .clear], center: .top,
                            startRadius: 0, endRadius: 290)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(SettingsPalette.canvas)
+        .fontDesign(.rounded)
+        .tint(SettingsPalette.tint)
+        .focusEffectDisabled()
         .onChange(of: page, initial: true) { _, newPage in
             onPermissionPage(newPage == .permissions)
         }
@@ -90,44 +93,23 @@ struct OnboardingView: View {
                     Text("Turn on Napoleon in System Settings. Return here to check your access.")
                 }
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(SettingsPalette.secondary)
             .fixedSize(horizontal: false, vertical: true)
-            VStack(spacing: 0) {
+            SettingsCard {
                 permissionRow(
-                    "Accessibility (required)", icon: "accessibility", color: .blue,
+                    "Accessibility (required)", icon: .accessibility, emphasis: .prominent,
                     description: "Used to handle shortcuts and to list and focus windows.",
-                    granted: permissions.accessibilityTrusted
-                ) {
-                    if requestedAccessibility {
-                        Button("Open System Settings") { permissions.openAccessibilitySettings() }
-                    } else {
-                        Button("Request Access") {
-                            settings.resumeGuideAfterRestart()
-                            requestedAccessibility = true
-                            permissions.requestAccessibilityAccess()
-                        }
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                Divider().padding(.leading, 62)
+                    granted: permissions.accessibilityTrusted, requested: $requestedAccessibility,
+                    request: permissions.requestAccessibilityAccess, openSettings: permissions.openAccessibilitySettings
+                )
+                SettingsDivider().padding(.leading, 54)
                 permissionRow(
-                    "Screen Recording (optional)", icon: "macwindow.on.rectangle", color: .purple,
+                    "Screen Recording (optional)", icon: .monitor,
                     description: "See previews and find windows on other desktops. Previews stay on this Mac. Skip to use app icons.",
-                    granted: permissions.screenRecordingGranted
-                ) {
-                    if requestedPreviews {
-                        Button("Open System Settings") { permissions.openScreenRecordingSettings() }
-                    } else {
-                        Button("Request Access") {
-                            settings.resumeGuideAfterRestart()
-                            requestedPreviews = true
-                            permissions.requestScreenRecordingAccess()
-                        }
-                    }
-                }
+                    granted: permissions.screenRecordingGranted, requested: $requestedPreviews,
+                    request: permissions.requestScreenRecordingAccess, openSettings: permissions.openScreenRecordingSettings
+                )
             }
-            .background(.background, in: .rect(cornerRadius: 16))
-            .overlay { RoundedRectangle(cornerRadius: 16).stroke(.separator.opacity(0.5), lineWidth: 0.5) }
             accessStatus
                 .font(.callout)
                 .frame(minHeight: 34)
@@ -135,20 +117,16 @@ struct OnboardingView: View {
         }
     }
 
-    private func permissionRow<Actions: View>(
-        _ title: LocalizedStringKey, icon: String, color: Color, description: LocalizedStringKey,
-        granted: Bool, @ViewBuilder actions: () -> Actions
+    private func permissionRow(
+        _ title: LocalizedStringKey, icon: SettingsIcon, emphasis: SettingsKeycap.Emphasis = .standard,
+        description: LocalizedStringKey,
+        granted: Bool, requested: Binding<Bool>, request: @escaping () -> Void, openSettings: @escaping () -> Void
     ) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 34, height: 34)
-                .background(color.gradient, in: .rect(cornerRadius: 9))
-                .accessibilityHidden(true)
+            icon.badge
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.headline)
-                Text(description).foregroundStyle(.secondary).font(.callout)
+                Text(description).foregroundStyle(SettingsPalette.secondary).font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -159,12 +137,27 @@ struct OnboardingView: View {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 }
             } else {
-                actions().accessibilityHint(Text(title))
+                Button {
+                    if requested.wrappedValue {
+                        openSettings()
+                    } else {
+                        settings.resumeGuideAfterRestart()
+                        requested.wrappedValue = true
+                        request()
+                    }
+                } label: {
+                    Text(requested.wrappedValue ? LocalizedStringKey("Open System Settings") : "Request Access")
+                        .frame(minWidth: 92)
+                        .padding(.horizontal, 12)
+                }
+                .keycapButton(emphasis)
+                .fixedSize()
+                .accessibilityHint(Text(title))
             }
         }
         .fixedSize(horizontal: false, vertical: true)
         .multilineTextAlignment(.leading)
-        .padding(16)
+        .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
     }
 
@@ -186,7 +179,7 @@ struct OnboardingView: View {
         } else if permissions.hotkeyState == .unavailable || permissions.hotkeyState == .stopped {
             HStack {
                 Text("Shortcuts unavailable. If retrying fails, restart Napoleon.")
-                Button("Retry Shortcuts") { permissions.refresh(retryUnavailable: true) }
+                SettingsActionButton { permissions.refresh(retryUnavailable: true) } label: { Text("Retry Shortcuts") }
             }
         } else if permissions.hotkeyState == .delayed {
             Text("Shortcuts are still starting. Restart Napoleon if this continues.")
@@ -215,16 +208,15 @@ struct OnboardingView: View {
                 .lineSpacing(2)
                 .frame(maxWidth: 410)
                 .fixedSize(horizontal: false, vertical: true)
-            VStack(spacing: 10) {
+            SettingsCard {
                 tip("Return to the previous window", key: String(
                     format: String(localized: "Tap %@"), chord.displayString
                 ))
+                SettingsDivider()
                 tip("Switch windows of current app", key: settings.currentAppChord.displayString)
+                SettingsDivider()
                 tip("Cancel", key: "Esc")
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-            .background(.background, in: .rect(cornerRadius: 14))
             HStack(spacing: 6) {
                 Image("MenuBarIcon").renderingMode(.template).accessibilityHidden(true)
                 Text("Click Napoleon in the menu bar for Quick Start and Settings.")
@@ -235,13 +227,16 @@ struct OnboardingView: View {
     }
 
     private func keycap(_ key: String) -> some View {
-        Text(verbatim: key)
+        let shape = RoundedRectangle(cornerRadius: SettingsKeycap.radius * 2, style: .continuous)
+        return Text(verbatim: key)
             .font(.system(size: 24, weight: .medium, design: .rounded))
             .padding(.horizontal, 16)
             .frame(minWidth: 60, minHeight: 54)
-            .background(.background, in: .rect(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).stroke(.separator.opacity(0.6), lineWidth: 1) }
-            .shadow(color: .black.opacity(0.12), radius: 1, y: 3)
+            .background {
+                shape.fill(SettingsKeycap.edge(active: false)).offset(y: SettingsKeycap.depth * 2)
+                shape.fill(SettingsPalette.surface)
+                shape.fill(SettingsKeycap.face(active: false))
+            }
     }
 
     private func tip(_ title: LocalizedStringKey, key: String) -> some View {
@@ -263,33 +258,39 @@ struct OnboardingView: View {
         HStack {
             if page == .welcome {
                 Button("Not Now", action: close)
+                    .keycapButton()
                     .help("Reopen Quick Start from the Napoleon menu bar icon.")
             } else {
                 Button("Back") { go(page == .shortcuts ? .permissions : .welcome) }
+                    .keycapButton()
             }
             Spacer()
             switch page {
             case .welcome:
                 Button("Continue") { go(.permissions) }
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.defaultAction)
+                    .keycapButton(.prominent)
             case .permissions where !permissions.canSwitch:
                 Button("Set Up Later", action: close)
+                    .keycapButton()
                     .help("Reopen Quick Start from the Napoleon menu bar icon.")
             case .permissions:
                 Button(permissions.screenRecordingGranted ? LocalizedStringKey("Continue") : "Continue with Icons") {
                     go(.shortcuts)
                 }
-                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                .keyboardShortcut(.defaultAction)
+                .keycapButton(.prominent)
             case .shortcuts:
                 Button("Done", action: close)
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.defaultAction)
+                    .keycapButton(.prominent)
             }
         }
         .controlSize(.large)
         .overlay {
             HStack(spacing: 7) {
                 ForEach(OnboardingStep.allCases, id: \.self) { item in
-                    Circle().fill(item == page ? Color.primary : .secondary.opacity(0.28))
+                    Circle().fill(item == page ? SettingsPalette.tint : .secondary.opacity(0.28))
                         .frame(width: 7, height: 7)
                 }
             }
@@ -339,11 +340,13 @@ private struct ExampleSwitcher: View {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .quietHighlight()
                     .accessibilityLabel("Clear search")
                 }
             }
             .padding(.horizontal, 12).frame(height: 32)
             .background(.white.opacity(0.11), in: .capsule)
+            .quietHighlight(radius: 16)
             HStack(spacing: 10) {
                 if results.isEmpty {
                     Text("No matching windows").foregroundStyle(.secondary)
@@ -366,6 +369,7 @@ private struct ExampleSwitcher: View {
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
+                        .quietHighlight(radius: 14)
                     }
                 }
             }

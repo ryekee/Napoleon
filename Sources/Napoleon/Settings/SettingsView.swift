@@ -264,9 +264,7 @@ struct SettingsView: View {
     private func permissionHeader(_ title: LocalizedStringKey, icon: SettingsIcon, granted: Bool,
                                   missing: LocalizedStringKey) -> some View {
         HStack(spacing: 11) {
-            icon.image(size: 25)
-                .frame(width: 42, height: 42)
-                .background(SettingsPalette.tint.opacity(0.09), in: .rect(cornerRadius: 12))
+            icon.badge
             ViewThatFits(in: .horizontal) {
                 HStack {
                     Text(title).fontWeight(.semibold)
@@ -342,7 +340,7 @@ private struct CardSizeKeys: View {
                 Button { selection = size } label: {
                     Text(verbatim: size.displayName).frame(width: 64)
                 }
-                .keycapButton(selected: selection == size)
+                .keycapButton(selection == size ? .selected : .standard)
                 .focused($focus, equals: size)
                 .accessibilityAddTraits(selection == size ? .isSelected : [])
             }
