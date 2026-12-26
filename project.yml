@@ -32,6 +32,7 @@ targets:
       - Sources/Napoleon
       - Resources/AppIcon.icon
       - Resources/Assets.xcassets
+      - Resources/Kubai-Icons-LICENSE.txt
       - Resources/Localizable.xcstrings # i18n：en / zh-Hans / zh-Hant / ja
     dependencies:
       - target: NapoleonCore

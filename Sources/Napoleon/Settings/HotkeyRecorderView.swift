@@ -21,6 +21,9 @@ struct HotkeyRecorderView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> HotkeyRecorderNSView {
         let view = HotkeyRecorderNSView()
+        view.focusRingType = .none
+        view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.button)
         view.chord = chord
         view.conflictingChord = conflictingChord
         view.onChordRecorded = { newChord in
@@ -38,7 +41,7 @@ struct HotkeyRecorderView: NSViewRepresentable {
     }
 }
 
-/// 录制控件的 AppKit 本体。自绘（一个圆角框 + 居中文字），不用 `NSButton`——需要完全接管 keyDown
+/// 录制控件的 AppKit 本体。自绘键帽和录制状态，不用 `NSButton`——需要完全接管 keyDown
 /// 且不希望空格/回车被按钮的默认行为吃掉。
 final class HotkeyRecorderNSView: NSView {
     var chord: Chord = SettingsStore.defaultAllWindowsChord {
@@ -101,15 +104,43 @@ final class HotkeyRecorderNSView: NSView {
         }
     }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: 140, height: 24) }
+    override var intrinsicContentSize: NSSize { NSSize(width: 150, height: 29) }
+    private var hoverArea: NSTrackingArea?
+    private var hovered = false { didSet { needsDisplay = true } }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    override func becomeFirstResponder() -> Bool {
+        needsDisplay = true
+        return true
+    }
+
+    override func accessibilityValue() -> Any? { displayText }
+    override func accessibilityPerformPress() -> Bool {
+        toggleRecording()
+        return true
+    }
+
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
 
-    override func mouseDown(with event: NSEvent) {
+    override func mouseDown(with event: NSEvent) { toggleRecording() }
+
+    private func toggleRecording() {
         if isRecording {
             endRecording()
         } else {
-            window?.makeFirstResponder(self)
+            guard window?.makeFirstResponder(self) == true else { return }
             rejection = nil
             isRecording = true
         }
@@ -119,6 +150,7 @@ final class HotkeyRecorderNSView: NSView {
         // 失去 first responder（点了同窗口内别的控件）等于取消录制。**但这条路径远不够**——
         // 见下面 `viewWillMove(toWindow:)` / 窗口通知：关窗口和切到别的 App 都不会 resign。
         endRecording()
+        needsDisplay = true
         return true
     }
 
@@ -171,7 +203,11 @@ final class HotkeyRecorderNSView: NSView {
 
     override func keyDown(with event: NSEvent) {
         guard isRecording else {
-            super.keyDown(with: event)
+            if [kVK_Space, kVK_Return].contains(Int(event.keyCode)) {
+                toggleRecording()
+            } else {
+                super.keyDown(with: event)
+            }
             return
         }
 
@@ -235,31 +271,56 @@ final class HotkeyRecorderNSView: NSView {
         isRecording = false
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
-        (isRecording ? NSColor.controlAccentColor.withAlphaComponent(0.12) : NSColor.controlBackgroundColor).setFill()
-        path.fill()
-        (isRecording ? NSColor.controlAccentColor : NSColor.separatorColor).setStroke()
-        path.lineWidth = isRecording ? 2 : 1
-        path.stroke()
+    private var displayText: String {
+        if let rejection { return rejection.message }
+        return isRecording ? String(localized: "Press a hotkey…") : chord.displayString
+    }
 
-        let text: String
-        if let rejection {
-            text = rejection.message
-        } else if isRecording {
-            text = String(localized: "Press a hotkey…")
-        } else {
-            text = chord.displayString
+    override func draw(_ dirtyRect: NSRect) {
+        let active = hovered || window?.firstResponder === self
+        let accent = NSColor(SettingsPalette.tint)
+        if isRecording {
+            accent.withAlphaComponent(0.15).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+            let text = displayText as NSString
+            var fontSize: CGFloat = 12
+            var attributes: [NSAttributedString.Key: Any] = [
+                .foregroundColor: rejection == nil ? NSColor.labelColor : NSColor.systemRed
+            ]
+            repeat {
+                attributes[.font] = NSFont.systemFont(ofSize: fontSize, weight: .medium)
+                fontSize -= 0.5
+            } while text.size(withAttributes: attributes).width > bounds.width - 4 && fontSize >= 10
+            let size = text.size(withAttributes: attributes)
+            text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2),
+                      withAttributes: attributes)
+            return
         }
 
+        let keys = chord.modifierDisplayString.map(String.init) + [chord.keyDisplayString]
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 12, weight: isRecording ? .regular : .medium),
-            .foregroundColor: rejection != nil
-                ? NSColor.systemRed
-                : (isRecording ? NSColor.secondaryLabelColor : NSColor.labelColor)
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
+            .foregroundColor: active ? NSColor(SettingsPalette.accent) : NSColor.labelColor
         ]
-        let size = (text as NSString).size(withAttributes: attributes)
-        let origin = NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2)
-        (text as NSString).draw(at: origin, withAttributes: attributes)
+        let gap: CGFloat = 4
+        let minimumWidth: CGFloat = keys.count > 4 ? 21 : 26
+        var right = bounds.maxX
+        for key in keys.reversed() {
+            let text = key as NSString
+            let size = text.size(withAttributes: attributes)
+            let width = max(minimumWidth, ceil(size.width) + (keys.count > 4 ? 8 : 14))
+            let rect = NSRect(x: right - width, y: 1, width: width, height: SettingsKeycap.height)
+            let radius = SettingsKeycap.radius
+            NSColor(SettingsKeycap.edge(active: active)).setFill()
+            NSBezierPath(roundedRect: rect.offsetBy(dx: 0, dy: SettingsKeycap.depth), xRadius: radius, yRadius: radius).fill()
+            NSColor(SettingsPalette.surface).setFill()
+            let keycap = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+            keycap.fill()
+            NSColor(SettingsKeycap.face(active: active)).setFill()
+            keycap.fill()
+            text.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2),
+                      withAttributes: attributes)
+            right = rect.minX - gap
+        }
     }
 }

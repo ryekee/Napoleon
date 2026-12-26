@@ -1,0 +1,25 @@
+{
+  "images": [
+    {
+      "filename": "shield-light.svg",
+      "idiom": "universal"
+    },
+    {
+      "filename": "shield-dark.svg",
+      "idiom": "universal",
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ]
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  },
+  "properties": {
+    "preserves-vector-representation": true
+  }
+}

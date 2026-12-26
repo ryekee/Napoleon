@@ -37,6 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         AppServices.shared.start()
+        #if DEBUG
+        if CommandLine.arguments.contains("--settings") { AppServices.shared.showSettings() }
+        #endif
     }
 
     /// 用户稍后从 Finder 重新打开未完成授权的菜单栏应用时，给出明确的入口。

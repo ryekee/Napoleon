@@ -1,0 +1,135 @@
+import AppKit
+import NapoleonCore
+import SwiftUI
+
+/// 只使用示例窗口。分组和配色与实际切换器相同，文字保留可读字号。
+struct SwitcherPreview: View {
+    @ObservedObject var settings: SettingsStore
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let windows = [
+        WindowInfo(id: 1, pid: 0, appName: String(localized: "Finder"),
+                   appBundleID: "com.apple.finder", title: String(localized: "Downloads")),
+        WindowInfo(id: 2, pid: 0, appName: "Safari",
+                   appBundleID: "com.apple.Safari", title: String(localized: "Travel Guide")),
+        WindowInfo(id: 3, pid: 0, appName: String(localized: "Notes"),
+                   appBundleID: "com.apple.Notes", title: String(localized: "Shopping List")),
+        WindowInfo(id: 4, pid: 0, appName: "Safari",
+                   appBundleID: "com.apple.Safari", title: "Napoleon")
+    ]
+
+    private static let icons: [String: NSImage] = {
+        var icons = [String: NSImage]()
+        for id in Set(windows.compactMap(\.appBundleID)) {
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                icons[id] = NSWorkspace.shared.icon(forFile: url.path)
+            }
+        }
+        return icons
+    }()
+
+    var body: some View {
+        let style = SwitcherStyle(cardSize: settings.cardSize, showsWindowTitle: settings.showWindowTitle,
+                                  isDark: !settings.followSystemAppearance || scheme == .dark)
+        let items = SwitcherItem.make(from: Self.windows, groupByApplication: settings.groupWindowsByApplication)
+        HStack(spacing: 6) {
+            ForEach(items, id: \.id) { item in
+                card(item, style: style)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: style)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: items.count)
+        .frame(maxWidth: .infinity)
+        .frame(height: 148)
+        .background(
+            LinearGradient(colors: style.isDark
+                           ? [Color(white: 0.23), Color(white: 0.12)]
+                           : [Color(white: 0.96), Color(white: 0.85)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: .rect(cornerRadius: 16)
+        )
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    private func card(_ item: SwitcherItem, style: SwitcherStyle) -> some View {
+        let width = 12 + style.thumbnailSize.width * 0.39
+        return VStack(spacing: 1) {
+            if style.showsWindowTitle {
+                Text(verbatim: item.primary.title)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color(cgColor: style.titleColor))
+            }
+            Text(verbatim: item.primary.appName)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color(cgColor: style.appNameColor))
+                .padding(.bottom, 5)
+            ZStack {
+                ForEach(item.windows.reversed()) { window in
+                    thumbnail(window.id)
+                        .frame(width: 100, height: 62)
+                        .clipShape(.rect(cornerRadius: 7))
+                        .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
+                        .scaleEffect(width / 100)
+                        .frame(width: width, height: width * 0.62)
+                        .offset(x: window.id == item.id ? 0 : 4, y: window.id == item.id ? 0 : -3)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                HStack(spacing: -7) {
+                    ForEach(item.windows) { window in
+                        if let icon = Self.icons[window.appBundleID ?? ""] {
+                            Image(nsImage: icon).resizable().frame(width: 22, height: 22)
+                                .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
+                        }
+                    }
+                }
+                .offset(y: 8)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.82)
+        .frame(width: width)
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 13)
+        .background(Color(cgColor: style.selectionOverlayColor).opacity(item.id == 2 ? 1 : 0),
+                    in: .rect(cornerRadius: 13))
+    }
+
+    @ViewBuilder private func thumbnail(_ id: WindowID) -> some View {
+        switch id {
+        case 1:
+            HStack(spacing: 8) {
+                Color(white: 0.87).frame(width: 23)
+                Grid(horizontalSpacing: 12, verticalSpacing: 5) {
+                    ForEach(0..<2) { _ in
+                        GridRow { ForEach(0..<2) { _ in Image(systemName: "folder.fill") } }
+                    }
+                }
+                .font(.system(size: 18)).foregroundStyle(.cyan.gradient)
+                Spacer(minLength: 0)
+            }
+            .background(.white)
+        case 2:
+            Image(systemName: "mountain.2.fill")
+                .font(.system(size: 43))
+                .foregroundStyle(.white, Color(red: 0.18, green: 0.38, blue: 0.5))
+                .offset(y: 9)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(LinearGradient(colors: [.cyan, .orange.opacity(0.8)], startPoint: .top, endPoint: .bottom))
+        case 3:
+            VStack(alignment: .leading, spacing: 6) {
+                Color.yellow.frame(height: 11)
+                ForEach([60, 42, 51], id: \.self) { length in
+                    Capsule().fill(Color(white: 0.78)).frame(width: CGFloat(length), height: 3).padding(.leading, 12)
+                }
+                Spacer(minLength: 0)
+            }
+            .background(.white)
+        default:
+            Image("UpdateViewer").resizable().scaledToFill()
+        }
+    }
+}

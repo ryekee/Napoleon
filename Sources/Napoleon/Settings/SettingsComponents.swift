@@ -1,0 +1,332 @@
+import SwiftUI
+
+/// Muted amber on paper, warm gold on graphite.
+enum SettingsPalette {
+    static let canvas = adaptive(light: 0xF6F5F3, dark: 0x161618)
+    static let ink = adaptive(light: 0x000000, dark: 0xFFFFFF)
+    static let surface = adaptive(light: 0xFFFFFF, dark: 0x232325)
+    static let secondary = adaptive(light: 0x686560, dark: 0xB9B6B0)
+    static let accent = adaptive(light: 0x99500A, dark: 0xFFBC5F)
+    static let tint = adaptive(light: 0xBF6C12, dark: 0xF5A738)
+
+    private static func adaptive(light: Int, dark: Int) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let rgb = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+    }
+}
+
+enum SettingsIcon: String, CaseIterable {
+    case settings, appearance, shield, info, globe, search, accessibility, monitor, download, clock, images, activity
+    case windows = "app-windows"
+    case window = "app-window"
+
+    func image(size: CGFloat = 19) -> some View {
+        Image("settings-\(rawValue)")
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+struct SettingsCard<Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        VStack(alignment: .leading, spacing: 0, content: content)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background {
+                shape.fill(SettingsPalette.surface)
+                    .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.045), radius: 6, y: 2)
+            }
+            .overlay(shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.35 : 0.08), lineWidth: 0.5))
+    }
+}
+
+struct SettingsDivider: View {
+    var body: some View {
+        Rectangle().fill(.primary.opacity(0.10)).frame(height: 0.5)
+            .padding(.vertical, 10)
+            .accessibilityHidden(true)
+    }
+}
+
+struct SettingsLabel: View {
+    let title: LocalizedStringKey
+    let icon: SettingsIcon
+
+    init(_ title: LocalizedStringKey, icon: SettingsIcon) {
+        self.title = title
+        self.icon = icon
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            icon.image()
+            Text(title)
+        }
+    }
+}
+
+struct SettingsToggle: View {
+    let title: LocalizedStringKey
+    let icon: SettingsIcon?
+    @Binding var isOn: Bool
+
+    init(_ title: LocalizedStringKey, icon: SettingsIcon? = nil, isOn: Binding<Bool>) {
+        self.title = title
+        self.icon = icon
+        _isOn = isOn
+    }
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            HStack(spacing: 10) {
+                if let icon { icon.image() }
+                Text(title)
+                Spacer(minLength: 8)
+            }
+        }
+    }
+}
+
+struct SettingsBrand<Status: View>: View {
+    @ViewBuilder let status: () -> Status
+
+    var body: some View {
+        HStack(spacing: 11) {
+            Image(nsImage: SettingsWindowController.appIcon)
+                .resizable().interpolation(.high).frame(width: 52, height: 52)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: "Napoleon").font(.system(size: 16, weight: .semibold))
+                status().font(.system(size: 12.5)).foregroundStyle(SettingsPalette.secondary)
+            }
+        }
+    }
+}
+
+/// Retain the keyboard focus chain, replacing the system halo with an in-place fill.
+private struct QuietHighlight: ViewModifier {
+    let radius: CGFloat
+    @FocusState private var focused: Bool
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.controlActiveState) private var activeState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let keyboardFocus = focused && activeState == .key
+        content
+            .focused($focused)
+            .focusEffectDisabled()
+            .background {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(SettingsPalette.tint.opacity(!enabled ? 0 : keyboardFocus ? 0.13 : hovering ? 0.075 : 0))
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+            }
+            .onHover { hovering = $0 }
+    }
+}
+
+extension View {
+    func quietHighlight(radius: CGFloat = 8) -> some View {
+        modifier(QuietHighlight(radius: radius))
+    }
+}
+
+struct SettingsActionButton<Label: View>: View {
+    var width: CGFloat = 148
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button(action: action) {
+            label().frame(width: width)
+        }
+        .keycapButton()
+    }
+}
+
+/// 与 AppKit 快捷键录制器共用键面的尺寸与颜色。
+enum SettingsKeycap {
+    static let radius: CGFloat = 6
+    static let depth: CGFloat = 1.5
+    static let height: CGFloat = 25
+    static let menuWidth: CGFloat = 132
+    static let font = Font.system(size: 12.5, weight: .medium)
+
+    static func face(active: Bool) -> Color {
+        active ? SettingsPalette.tint.opacity(0.14) : SettingsPalette.ink.opacity(0.065)
+    }
+
+    static func edge(active: Bool) -> Color {
+        active ? SettingsPalette.tint.opacity(0.34) : SettingsPalette.ink.opacity(0.18)
+    }
+}
+
+/// 焦点绑定在控件上。键盘和鼠标共用同一套键面反馈。
+private struct SettingsControlFeedback<Style: ButtonStyle>: ViewModifier {
+    let style: (Bool) -> Style
+    @FocusState private var focused: Bool
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.controlActiveState) private var activeState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let highlighted = enabled && (hovering || (focused && activeState == .key))
+        content
+            .buttonStyle(style(highlighted))
+            .focused($focused)
+            .focusEffectDisabled()
+            .onHover { hovering = $0 }
+            .opacity(enabled ? 1 : 0.48)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: highlighted)
+    }
+}
+
+extension View {
+    func keycapButton(selected: Bool = false) -> some View {
+        modifier(SettingsControlFeedback { KeycapButtonStyle(highlighted: $0, selected: selected) })
+    }
+}
+
+private struct KeycapButtonStyle: ButtonStyle {
+    let highlighted: Bool
+    let selected: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let active = highlighted || configuration.isPressed
+        let shape = RoundedRectangle(cornerRadius: SettingsKeycap.radius, style: .continuous)
+        configuration.label
+            .font(SettingsKeycap.font)
+            .foregroundStyle(active || selected ? SettingsPalette.accent : .primary)
+            .frame(height: SettingsKeycap.height)
+            .background {
+                shape.fill(SettingsPalette.surface)
+                shape.fill(SettingsKeycap.face(active: active || selected))
+                if selected { shape.fill(SettingsPalette.tint.opacity(active ? 0.16 : 0.07)) }
+            }
+            .offset(y: configuration.isPressed ? SettingsKeycap.depth : 0)
+            .background(shape.fill(SettingsKeycap.edge(active: active || selected)).offset(y: SettingsKeycap.depth))
+            .padding(.bottom, SettingsKeycap.depth)
+            .contentShape(.rect)
+            .compositingGroup()
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.07), value: configuration.isPressed)
+    }
+}
+
+struct SettingsMenuLabel: View {
+    let name: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(verbatim: name).lineLimit(1)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 10, weight: .semibold))
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 10)
+    }
+}
+
+struct SettingsMenu<Value: Hashable>: View {
+    let title: LocalizedStringKey
+    @Binding var selection: Value
+    let options: [Value]
+    let name: (Value) -> String
+
+    var body: some View {
+        Menu {
+            Picker(title, selection: $selection) {
+                ForEach(options, id: \.self) { value in
+                    Text(verbatim: name(value)).tag(value)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.inline)
+        } label: {
+            SettingsMenuLabel(name: name(selection)).frame(width: SettingsKeycap.menuWidth)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .keycapButton()
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(verbatim: name(selection)))
+    }
+}
+
+struct SettingsSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            configuration.label
+        }
+        .modifier(SettingsControlFeedback { SwitchButtonStyle(isOn: configuration.isOn, highlighted: $0) })
+        .accessibilityRepresentation { Toggle(configuration).toggleStyle(.switch) }
+    }
+
+    private struct SwitchButtonStyle: ButtonStyle {
+        let isOn: Bool
+        let highlighted: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 10) {
+                configuration.label
+                SwitchTrack(isOn: isOn, highlighted: highlighted, pressed: configuration.isPressed)
+            }
+            .contentShape(.rect)
+        }
+    }
+
+    private struct SwitchTrack: View {
+        let isOn: Bool
+        let highlighted: Bool
+        let pressed: Bool
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.colorScheme) private var scheme
+
+        var body: some View {
+            let active = highlighted || pressed
+            let track = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            let thumb = RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+            let grip = active ? SettingsPalette.accent : SettingsPalette.secondary
+            track.fill(isOn ? SettingsPalette.tint : .primary.opacity(scheme == .dark ? 0.25 : 0.15))
+                .overlay(track.strokeBorder(.black.opacity(0.09), lineWidth: 0.75))
+                .overlay(alignment: isOn ? .trailing : .leading) {
+                    HStack(spacing: 2) {
+                        ForEach(0..<3) { _ in
+                            Capsule().fill(grip.opacity(active ? 0.8 : 0.38)).frame(width: 1, height: 8)
+                        }
+                    }
+                    .frame(width: 22, height: 18)
+                    .background {
+                        thumb.fill(SettingsPalette.surface)
+                        if active { thumb.fill(SettingsPalette.tint.opacity(0.18)) }
+                    }
+                    .offset(y: pressed ? SettingsKeycap.depth : 0)
+                    .background {
+                        thumb.fill(SettingsPalette.surface)
+                            .overlay(thumb.fill(.black.opacity(0.17)))
+                            .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
+                            .offset(y: SettingsKeycap.depth)
+                    }
+                    .offset(y: -0.5)
+                    .padding(.horizontal, 2.5)
+                }
+                .frame(width: 46, height: 24)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isOn)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.07), value: pressed)
+        }
+    }
+}

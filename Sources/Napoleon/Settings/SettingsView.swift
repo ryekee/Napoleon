@@ -1,37 +1,6 @@
 import NapoleonCore
 import SwiftUI
 
-/// 设置页里的文字操作按钮统一为同一外框尺寸；图标按钮、快捷键录制器等专用控件不在此范围。
-struct SettingsActionButton<Label: View>: View {
-    private let action: () -> Void
-    private let label: Label
-
-    init(action: @escaping () -> Void, @ViewBuilder label: () -> Label) {
-        self.action = action
-        self.label = label()
-    }
-
-    var body: some View {
-        Button(action: action) {
-            label
-                .frame(maxWidth: .infinity)
-        }
-        .frame(width: 140)
-        .controlSize(.regular)
-    }
-}
-
-/// 菜单栏 App 的设置界面。
-///
-/// 直接读写 `AppServices.shared` 的几个 `ObservableObject`（设置/权限/登录项/更新检查）——它们
-/// 是进程级单例，界面只是它们的一个视图，不持有额外状态。改动即时持久化（`SettingsStore` 的
-/// `didSet` 写 `UserDefaults`），需要立刻推给运行中子系统的（快捷键绑定、缩略图缓存上限）在下面
-/// 各自的 `onChange` 里显式调用 `AppServices` 的接线方法；只影响下次呼出的（卡片尺寸/标题/明暗/
-/// 显示延迟/搜索范围）不需要任何推送——`SwitcherController` 每次触发都现读设置。
-///
-/// **分页由窗口的 `NSToolbar` 驱动**（`navigation.tab`），本视图只负责渲染当前那一页——原因见
-/// `SettingsTab` 的类型注释：SwiftUI `TabView` 的大图标标签栏是 `Settings` 场景专属外观，我们
-/// 自己托管的窗口里得用 `NSToolbar` 才有一样的观感。
 struct SettingsView: View {
     @ObservedObject var navigation: SettingsNavigation
     @ObservedObject var settings: SettingsStore
@@ -46,291 +15,281 @@ struct SettingsView: View {
 
     /// 缩略图缓存上限的可选档位（字节）。做成固定档位而不是自由输入——这是个性能旋钮，
     /// 精确到字节没有意义，档位能防止用户填出 0 或者 4GB 这种极端值。
-    private static let cacheOptions: [(label: String, bytes: Int)] = [
-        ("16 MB", 16 * 1024 * 1024),
-        ("32 MB", 32 * 1024 * 1024),
-        ("64 MB", 64 * 1024 * 1024),
-        ("128 MB", 128 * 1024 * 1024)
-    ]
+    private static let megabyte = 1024 * 1024
+    private static let cacheOptions = [16, 32, 64, 128].map { $0 * megabyte }
 
     var body: some View {
-        ScrollView {
-            Group {
-                switch navigation.tab {
-                case .general: generalTab
-                case .appearance: appearanceTab
-                case .permissions: permissionsTab
-                case .about:
-                    AboutView(
-                        updateChecker: updateChecker,
-                        diagnostics: diagnostics,
-                        presentation: aboutDiagnosticsPresentation
-                    )
+        VStack(spacing: 0) {
+            SettingsTabBar(selection: $navigation.tab)
+                .padding(.top, 30)
+                .padding(.bottom, 6)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    switch navigation.tab {
+                    case .general: generalTab
+                    case .appearance: appearanceTab
+                    case .permissions: permissionsTab
+                    case .about:
+                        AboutView(updateChecker: updateChecker, diagnostics: diagnostics,
+                                  presentation: aboutDiagnosticsPresentation)
+                    }
                 }
+                .padding(.horizontal, 24)
+                .padding(.top, 8)
+                .padding(.bottom, 22)
             }
-            .fixedSize(horizontal: false, vertical: true)
+            .scrollBounceBehavior(.basedOnSize)
+            .id(navigation.tab)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        // 同 `AboutView`：只横向撑满，纵向报自然高度，让窗口按内容自适应。
-        .frame(maxWidth: .infinity)
+        .background(SettingsPalette.canvas)
+        .font(.system(size: 13.5, weight: .medium))
+        .fontDesign(.rounded)
+        .toggleStyle(SettingsSwitchStyle())
+        .tint(SettingsPalette.tint)
+        .focusEffectDisabled()
         .onAppear { refreshLiveState() }
     }
 
     // MARK: - 通用
 
-    private var generalTab: some View {
-        Form {
-            Section("Hotkeys") {
-                LabeledContent("Switch all windows") {
-                    HotkeyRecorderView(
-                        chord: $settings.allWindowsChord,
-                        conflictingChord: settings.currentAppChord
-                    ) { recording in
-                        AppServices.shared.setHotkeyRecording(recording)
+    @ViewBuilder private var generalTab: some View {
+        SettingsCard {
+            HStack {
+                SettingsBrand {
+                    if permissions.canSwitch {
+                        Text("Shortcuts are ready")
+                    } else if !permissions.accessibilityTrusted || permissions.hotkeyState == .unavailable {
+                        Button { navigation.tab = .permissions } label: {
+                            Label("Permissions", systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(SettingsPalette.accent)
+                        }
+                        .buttonStyle(.plain)
+                        .quietHighlight()
+                    } else {
+                        Text("Starting shortcuts…")
                     }
-                    .frame(width: 140, height: 24)
                 }
-                LabeledContent("Switch windows of current app") {
-                    HotkeyRecorderView(
-                        chord: $settings.currentAppChord,
-                        conflictingChord: settings.allWindowsChord
-                    ) { recording in
-                        AppServices.shared.setHotkeyRecording(recording)
-                    }
-                    .frame(width: 140, height: 24)
-                }
-                Text("Click, then press a new combination. It must include ⌘/⌃/⌥. Press Esc to cancel.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                HStack {
-                    Spacer()
-                    SettingsActionButton {
-                        settings.resetHotkeysToDefaults()
-                    } label: {
-                        Text("Restore Defaults")
-                    }
-                    .disabled(settings.hotkeysAreDefault)
-                }
+                Spacer()
+                Toggle("Launch at login", isOn: Binding(
+                    get: { loginItem.isEnabled }, set: { loginItem.setEnabled($0) }
+                ))
             }
-            // 绑定改变后立刻推给运行中的事件 tap（持久化由 SettingsStore 自己完成）。
+            if loginItem.requiresApproval {
+                Text("Approve Napoleon in System Settings › General › Login Items.")
+                    .font(.callout).foregroundStyle(SettingsPalette.accent).padding(.top, 8)
+            }
+            if let error = loginItem.lastError {
+                Text("Could not change this setting: \(error)")
+                    .font(.callout).foregroundStyle(.red).padding(.top, 8)
+            }
+        }
+
+        VStack(spacing: 8) {
+            HStack {
+                Text("Hotkeys").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button { settings.resetHotkeysToDefaults() } label: {
+                    Text("Restore Defaults").padding(.horizontal, 10)
+                }
+                .keycapButton()
+                .disabled(settings.hotkeysAreDefault)
+            }
+            .padding(.leading, 4)
+            .padding(.trailing, 16)
+            SettingsCard {
+                shortcut("Switch all windows", icon: .windows, chord: $settings.allWindowsChord,
+                         conflict: settings.currentAppChord)
+                SettingsDivider()
+                shortcut("Switch windows of current app", icon: .window, chord: $settings.currentAppChord,
+                         conflict: settings.allWindowsChord)
+            }
             .onChange(of: settings.allWindowsChord) { AppServices.shared.applyChords() }
             .onChange(of: settings.currentAppChord) { AppServices.shared.applyChords() }
+        }
 
-            Section("Scope") {
-                Toggle("Include windows from other desktops", isOn: Binding(
-                    get: { settings.scope.includeOtherSpaces },
-                    set: { settings.scope.includeOtherSpaces = $0 }
-                ))
-                Text("When off, only windows on the current desktop and full-screen apps are listed. Desktop windows always appear while you are in a full-screen space, so you can switch back.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Toggle("Include minimized windows", isOn: Binding(
-                    get: { settings.scope.includeMinimized },
-                    set: { settings.scope.includeMinimized = $0 }
-                ))
-                Toggle("Include windows of hidden apps", isOn: Binding(
-                    get: { settings.scope.includeHiddenApps },
-                    set: { settings.scope.includeHiddenApps = $0 }
-                ))
+        VStack(alignment: .leading, spacing: 9) {
+            Text("Scope").fontWeight(.semibold).padding(.leading, 4).accessibilityAddTraits(.isHeader)
+            SettingsCard {
+                SettingsToggle("Include windows from other desktops", isOn: $settings.scope.includeOtherSpaces)
+                    .help("When off, only windows on the current desktop and full-screen apps are listed. Desktop windows always appear while you are in a full-screen space, so you can switch back.")
+                SettingsDivider()
+                SettingsToggle("Include minimized windows", isOn: $settings.scope.includeMinimized)
+                SettingsDivider()
+                SettingsToggle("Include windows of hidden apps", isOn: $settings.scope.includeHiddenApps)
             }
+        }
 
-            Section("Search") {
-                Toggle("Match Chinese names by Pinyin", isOn: $settings.pinyinSearchEnabled)
-                Text("Find localized app and window names by typing Pinyin — “f” matches “访达”.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        SettingsCard {
+            SettingsToggle("Match Chinese names by Pinyin", icon: .search, isOn: $settings.pinyinSearchEnabled)
+                .help("Find localized app and window names by typing Pinyin — “f” matches “访达”.")
+            SettingsDivider()
+            HStack {
+                SettingsLabel("Interface language", icon: .globe)
+                Spacer()
+                SettingsMenu(title: "Interface language", selection: $settings.appLanguage,
+                             options: AppLanguage.allCases, name: \.displayName)
             }
-
-            Section("Language") {
-                Picker("Interface language", selection: $settings.appLanguage) {
-                    ForEach(AppLanguage.allCases) { language in
-                        Text(language.displayName).tag(language)
-                    }
-                }
-                // 语言在进程启动时就已协商完毕（`AppleLanguages` 是 Foundation 启动读的键），
-                // 已加载的字符串目录不会重新协商，所以必须重启——如实告诉用户，并给一键重启。
-                if languageNeedsRestart {
-                    HStack {
-                        Text("Restart Napoleon to apply the new language.")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                        Spacer()
-                        SettingsActionButton(action: relaunch) {
-                            Text("Relaunch Now")
-                        }
-                    }
+            if languageNeedsRestart {
+                SettingsDivider()
+                HStack {
+                    Text("Restart Napoleon to apply the new language.")
+                        .font(.callout).foregroundStyle(SettingsPalette.accent)
+                    Spacer()
+                    SettingsActionButton(action: relaunch) { Text("Relaunch Now") }
                 }
                 if let relaunchError {
-                    Text("Could not relaunch: \(relaunchError)")
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-            }
-
-            Section("Startup") {
-                Toggle("Launch at login", isOn: Binding(
-                    get: { loginItem.isEnabled },
-                    set: { loginItem.setEnabled($0) }
-                ))
-                if loginItem.requiresApproval {
-                    Text("Approve Napoleon in System Settings › General › Login Items.")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
-                if let error = loginItem.lastError {
-                    Text("Could not change this setting: \(error)")
-                        .font(.caption)
-                        .foregroundStyle(.red)
+                    Text("Could not relaunch: \(relaunchError)").font(.callout).foregroundStyle(.red)
                 }
             }
         }
-        .formStyle(.grouped)
+    }
+
+    private func shortcut(_ title: LocalizedStringKey, icon: SettingsIcon, chord: Binding<Chord>,
+                          conflict: Chord) -> some View {
+        HStack {
+            SettingsLabel(title, icon: icon)
+            Spacer()
+            HotkeyRecorderView(chord: chord, conflictingChord: conflict) {
+                AppServices.shared.setHotkeyRecording($0)
+            }
+            .frame(width: 150, height: 29)
+            .accessibilityLabel(Text(title))
+            .help("Click, then press a new combination. It must include ⌘/⌃/⌥. Press Esc to cancel.")
+        }
     }
 
     // MARK: - 外观
 
-    private var appearanceTab: some View {
-        Form {
-            Section("Overlay") {
-                Toggle("Group windows by application", isOn: $settings.groupWindowsByApplication)
-                Text("Applies to the all-windows switcher. The current-app shortcut always lists individual windows.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Picker("Card size", selection: $settings.cardSize) {
-                    ForEach(CardSizeOption.allCases) { option in
-                        Text(option.displayName).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
-
-                Toggle("Show window titles", isOn: $settings.showWindowTitle)
-                Text("When off, cards show only the app name and become more compact.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Toggle("Match system appearance", isOn: $settings.followSystemAppearance)
-                Text("When off, the overlay is always dark.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+    @ViewBuilder private var appearanceTab: some View {
+        SwitcherPreview(settings: settings)
+        SettingsCard {
+            HStack {
+                Text("Card size")
+                Spacer()
+                CardSizeKeys(selection: $settings.cardSize)
+                    .accessibilityIdentifier("appearance.cardSize")
             }
-
-            Section("Display delay") {
-                Slider(
-                    value: Binding(
-                        get: { Double(settings.showDelayMs) },
-                        set: { settings.showDelayMs = Int($0.rounded()) }
-                    ),
-                    in: 0...500,
-                    step: 25
-                ) {
-                    Text("Delay")
-                } minimumValueLabel: {
-                    Text("0")
-                } maximumValueLabel: {
-                    Text("500")
-                }
-                LabeledContent("Current", value: "\(settings.showDelayMs) ms")
-                Text("How long to hold the hotkey before the overlay appears. Release sooner and Napoleon switches straight to the previous window, with no overlay.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            SettingsDivider()
+            SettingsToggle("Group windows by application", isOn: $settings.groupWindowsByApplication)
+                .help("Applies to the all-windows switcher. The current-app shortcut always lists individual windows.")
+            SettingsDivider()
+            SettingsToggle("Show window titles", isOn: $settings.showWindowTitle)
+                .help("When off, cards show only the app name and become more compact.")
+            SettingsDivider()
+            SettingsToggle("Match system appearance", isOn: $settings.followSystemAppearance)
+                .help("When off, the overlay is always dark.")
+        }
+        SettingsCard {
+            HStack(spacing: 12) {
+                SettingsLabel("Display delay", icon: .clock)
+                Spacer()
+                Slider(value: Binding(
+                    get: { Double(settings.showDelayMs) }, set: { settings.showDelayMs = Int($0.rounded()) }
+                ), in: 0...500, step: 25) { Text("Display delay") }
+                .labelsHidden().frame(width: 180).quietHighlight()
+                Text(verbatim: "\(settings.showDelayMs) ms").monospacedDigit()
+                    .foregroundStyle(SettingsPalette.secondary).frame(width: 56, alignment: .trailing)
             }
-
-            Section("Thumbnails") {
-                Picker("Cache limit", selection: Binding(
-                    get: { settings.thumbnailMaxCacheBytes },
-                    set: { settings.thumbnailMaxCacheBytes = $0 }
-                )) {
-                    ForEach(Self.cacheOptions, id: \.bytes) { option in
-                        Text(option.label).tag(option.bytes)
-                    }
+            Text("Release sooner to switch to the previous window without showing the switcher.")
+                .font(.system(size: 12)).foregroundStyle(SettingsPalette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 29).padding(.top, 4)
+            SettingsDivider()
+            HStack {
+                SettingsLabel("Thumbnail cache", icon: .images)
+                Spacer()
+                SettingsMenu(title: "Thumbnail cache", selection: $settings.thumbnailMaxCacheBytes,
+                             options: Self.cacheOptions) { bytes in
+                    "\(bytes / Self.megabyte) MB"
                 }
                 .onChange(of: settings.thumbnailMaxCacheBytes) {
                     AppServices.shared.thumbnails.setMaxCacheBytes(settings.thumbnailMaxCacheBytes)
                 }
-                Text("A larger cache keeps more thumbnails ready when you switch back and forth, at the cost of memory.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .help("A larger cache keeps more thumbnails ready when you switch back and forth, at the cost of memory.")
             }
         }
-        .formStyle(.grouped)
     }
 
     // MARK: - 权限
 
-    private var permissionsTab: some View {
-        Form {
-            Section("Accessibility (required)") {
-                permissionRow(
-                    granted: permissions.accessibilityTrusted,
-                    grantedText: "Granted",
-                    missingText: "Not granted — Napoleon cannot work",
-                    action: { permissions.openAccessibilitySettings() }
-                )
-                if permissions.accessibilityTrusted && permissions.hotkeyState == .delayed {
-                    Text("Shortcuts are still starting. Restart Napoleon if this continues.")
-                        .foregroundStyle(.orange)
-                } else if permissions.accessibilityTrusted && permissions.hotkeyState == .unavailable {
-                    HStack {
-                        Text("Shortcuts unavailable. If retrying fails, restart Napoleon.")
-                            .foregroundStyle(.orange)
-                        Spacer()
-                        SettingsActionButton {
-                            permissions.refresh(retryUnavailable: true)
-                        } label: {
-                            Text("Retry Shortcuts")
-                        }
-                    }
-                } else {
-                    Text("Used to handle shortcuts and to list and focus windows.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+    @ViewBuilder private var permissionsTab: some View {
+        SettingsCard {
+            permissionHeader("Accessibility (required)", icon: .accessibility,
+                             granted: permissions.accessibilityTrusted,
+                             missing: "Not granted — Napoleon cannot work")
+            SettingsDivider()
+            Text("Used to handle shortcuts and to list and focus windows.")
+                .foregroundStyle(SettingsPalette.secondary).fixedSize(horizontal: false, vertical: true)
+            if permissions.accessibilityTrusted && permissions.hotkeyState == .delayed {
+                Text("Shortcuts are still starting. Restart Napoleon if this continues.")
+                    .foregroundStyle(SettingsPalette.accent).padding(.top, 8)
+            } else if permissions.accessibilityTrusted && permissions.hotkeyState == .unavailable {
+                Text("Shortcuts unavailable. If retrying fails, restart Napoleon.")
+                    .foregroundStyle(SettingsPalette.accent).padding(.top, 8)
+            }
+            HStack {
+                Spacer()
+                if permissions.accessibilityTrusted && permissions.hotkeyState == .unavailable {
+                    SettingsActionButton { permissions.refresh(retryUnavailable: true) } label: { Text("Retry Shortcuts") }
                 }
-            }
-
-            Section("Screen Recording (optional)") {
-                permissionRow(
-                    granted: permissions.screenRecordingGranted,
-                    grantedText: "Granted",
-                    missingText: "Not granted — cards show app icons only",
-                    action: { permissions.openScreenRecordingSettings() }
-                )
-                Text("Used to capture window thumbnails and to enumerate windows on other desktops. The switcher still works without it.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if !permissions.screenRecordingGranted {
-                    SettingsActionButton {
-                        permissions.requestScreenRecordingAccess()
-                    } label: {
-                        Text("Request Access")
-                    }
-                }
-            }
-
-            Section {
-                Text("macOS 15 and later re-asks for Screen Recording access periodically. If thumbnails disappear one day, check here.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+                SettingsActionButton(action: permissions.openAccessibilitySettings) { Text("Open System Settings") }
+                    .accessibilityHint(Text("Accessibility (required)"))
+            }.padding(.top, 14)
         }
-        .formStyle(.grouped)
+
+        SettingsCard {
+            permissionHeader("Screen Recording (optional)", icon: .monitor,
+                             granted: permissions.screenRecordingGranted,
+                             missing: "Not granted — cards show app icons only")
+            SettingsDivider()
+            Text("See previews and find windows on other desktops. Previews stay on this Mac. Skip to use app icons.")
+                .foregroundStyle(SettingsPalette.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                if !permissions.screenRecordingGranted {
+                    SettingsActionButton(action: permissions.requestScreenRecordingAccess) { Text("Request Access") }
+                }
+                SettingsActionButton(action: permissions.openScreenRecordingSettings) { Text("Open System Settings") }
+                    .accessibilityHint(Text("Screen Recording (optional)"))
+            }.padding(.top, 14)
+        }
+
+        if #available(macOS 15, *) {
+            Text("macOS 15 and later re-asks for Screen Recording access periodically. If thumbnails disappear one day, check here.")
+                .font(.system(size: 12)).foregroundStyle(SettingsPalette.secondary)
+                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+        }
     }
 
-    private func permissionRow(
-        granted: Bool,
-        grantedText: LocalizedStringKey,
-        missingText: LocalizedStringKey,
-        action: @escaping () -> Void
-    ) -> some View {
-        HStack {
-            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(granted ? .green : .orange)
-            Text(granted ? grantedText : missingText)
-            Spacer()
-            SettingsActionButton(action: action) {
-                Text("Open System Settings")
+    private func permissionHeader(_ title: LocalizedStringKey, icon: SettingsIcon, granted: Bool,
+                                  missing: LocalizedStringKey) -> some View {
+        HStack(spacing: 11) {
+            icon.image(size: 25)
+                .frame(width: 42, height: 42)
+                .background(SettingsPalette.tint.opacity(0.09), in: .rect(cornerRadius: 12))
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text(title).fontWeight(.semibold)
+                    Spacer()
+                    accessStatus(granted: granted, missing: missing)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).fontWeight(.semibold)
+                    accessStatus(granted: granted, missing: missing)
+                }
             }
         }
+    }
+
+    private func accessStatus(granted: Bool, missing: LocalizedStringKey) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(granted ? Color.green : SettingsPalette.accent)
+                .accessibilityHidden(true)
+            Text(granted ? "Granted" : missing)
+                .foregroundStyle(granted ? SettingsPalette.secondary : SettingsPalette.accent)
+        }
+        .font(.system(size: 12.5, weight: .medium))
     }
 
     /// 界面出现时刷新那些「系统才是事实来源」的状态——权限可能在设置窗口关着的时候被改过，
@@ -368,6 +327,33 @@ struct SettingsView: View {
                 }
                 NSApp.terminate(nil)
             }
+        }
+    }
+}
+
+private struct CardSizeKeys: View {
+    @Binding var selection: CardSizeOption
+    @FocusState private var focus: CardSizeOption?
+
+    var body: some View {
+        let sizes = CardSizeOption.allCases
+        HStack(spacing: 4) {
+            ForEach(sizes) { size in
+                Button { selection = size } label: {
+                    Text(verbatim: size.displayName).frame(width: 64)
+                }
+                .keycapButton(selected: selection == size)
+                .focused($focus, equals: size)
+                .accessibilityAddTraits(selection == size ? .isSelected : [])
+            }
+        }
+        .onMoveCommand { direction in
+            guard direction == .left || direction == .right,
+                  let current = sizes.firstIndex(of: focus ?? selection) else { return }
+            let next = current + (direction == .left ? -1 : 1)
+            guard sizes.indices.contains(next) else { return }
+            focus = sizes[next]
+            selection = sizes[next]
         }
     }
 }

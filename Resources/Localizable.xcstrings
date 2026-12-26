@@ -1,6 +1,64 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Thumbnail cache": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thumbnail cache"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缩略图缓存"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "縮圖快取"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サムネイルキャッシュ"
+          }
+        }
+      }
+    },
+    "Release sooner to switch to the previous window without showing the switcher.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release sooner to switch to the previous window without showing the switcher."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此时间内松开快捷键，会直接切回上一个窗口。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在這段時間內放開快捷鍵，會直接切回上一個視窗。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この時間内にキーを放すと、切り替え画面を表示せず前のウインドウに戻ります。"
+          }
+        }
+      }
+    },
     "No matching windows": {
       "extractionState": "manual",
       "localizations": {
@@ -1840,7 +1898,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "开机时自动启动"
+            "value": "登录时自动启动"
           }
         },
         "zh-Hant": {
