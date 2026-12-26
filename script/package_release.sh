@@ -18,31 +18,41 @@ SPARKLE_TOOLS="$DERIVED_DATA/SourcePackages/artifacts/sparkle/Sparkle/bin"
 usage() {
   cat <<'EOF'
 用法：
-  script/package_release.sh
-  script/package_release.sh --resume <submission-id>
+  script/package_release.sh [--notes <release.md>]
+  script/package_release.sh --resume <submission-id> [--notes <release.md>]
+  script/package_release.sh --preview
 
 默认流程会构建、递归签名、制作 DMG、提交 Apple 公证并等待最多 30 分钟。
 --resume 只继续已有 submission，绝不会重复提交同一个 DMG。
+--notes 将 GitHub 多语言发布说明嵌入签名的 Sparkle 清单。
+--preview 仅生成本地签名 DMG，不公证，不覆盖发布目录。
 EOF
 }
 
-case "${1:-}" in
-  -h|--help)
-    usage
-    exit 0
-    ;;
-  --resume)
-    [ "$#" -eq 2 ] || { usage >&2; exit 64; }
-    RESUME_ID="$2"
-    ;;
-  "")
-    RESUME_ID=""
-    ;;
-  *)
-    usage >&2
-    exit 64
-    ;;
-esac
+RESUME_ID=""
+NOTES_FILE=""
+PREVIEW=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --resume)
+      [ -n "${2:-}" ] && [ "$PREVIEW" -eq 0 ] || { usage >&2; exit 64; }
+      RESUME_ID="$2"
+      shift 2
+      ;;
+    --notes)
+      [ -f "${2:-}" ] && [ -s "$2" ] && [ "$PREVIEW" -eq 0 ] || { usage >&2; exit 64; }
+      NOTES_FILE="$2"
+      shift 2
+      ;;
+    --preview)
+      [ -z "$RESUME_ID$NOTES_FILE" ] || { usage >&2; exit 64; }
+      PREVIEW=1
+      shift
+      ;;
+    *) usage >&2; exit 64 ;;
+  esac
+done
 
 if [ -n "$RESUME_ID" ] && [[ ! "$RESUME_ID" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]; then
   echo "✗ 无效的 Submission ID：$RESUME_ID" >&2
@@ -53,6 +63,10 @@ VERSION="$(sed -nE 's/^[[:space:]]*CFBundleShortVersionString:[[:space:]]*"([^"]
 [ -n "$VERSION" ] || { echo "✗ 无法从 project.yml 读取版本号" >&2; exit 1; }
 [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,3}([.-][0-9A-Za-z]+)*$ ]] \
   || { echo "✗ 非法版本号：$VERSION" >&2; exit 1; }
+if [ "$PREVIEW" -eq 1 ]; then
+  mkdir -p "$ROOT/build"
+  DIST="$(mktemp -d "$ROOT/build/installer.XXXXXX")"
+fi
 DMG="$DIST/$APP_NAME-$VERSION.dmg"
 
 require_signing_identity() {
@@ -90,6 +104,10 @@ generate_sparkle_appcast() (
   "$SPARKLE_TOOLS/generate_appcast" --account "$SPARKLE_ACCOUNT" --maximum-deltas 0 \
     --download-url-prefix "https://github.com/ryekee/Napoleon/releases/download/v$VERSION/" \
     -o "$appcast_dir/appcast.xml" "$appcast_dir"
+  if [ -n "$NOTES_FILE" ]; then
+    python3 script/appcast_notes.py "$appcast_dir/appcast.xml" "$NOTES_FILE"
+    "$SPARKLE_TOOLS/sign_update" --account "$SPARKLE_ACCOUNT" "$appcast_dir/appcast.xml"
+  fi
   "$SPARKLE_TOOLS/sign_update" --account "$SPARKLE_ACCOUNT" --verify "$appcast_dir/appcast.xml"
   mv -f "$appcast_dir/appcast.xml" "$DIST/appcast.xml"
 )
@@ -216,13 +234,16 @@ finish_submission() {
 }
 
 require_signing_identity
-require_notary_profile
+if [ "$PREVIEW" -eq 0 ]; then require_notary_profile; fi
+if [ -z "$RESUME_ID" ]; then
+  command -v create-dmg >/dev/null || { echo "✗ 缺少 create-dmg" >&2; exit 1; }
+fi
 
 command -v xcodegen >/dev/null || { echo "✗ 缺少 xcodegen" >&2; exit 1; }
 xcodegen generate
 xcodebuild -resolvePackageDependencies -project "$PROJECT" -scheme "$SCHEME" \
   -derivedDataPath "$DERIVED_DATA"
-require_sparkle_tools
+if [ "$PREVIEW" -eq 0 ]; then require_sparkle_tools; fi
 
 if [ -n "$RESUME_ID" ]; then
   [ -f "$DMG" ] || { echo "✗ 找不到原始 DMG：$DMG" >&2; exit 1; }
@@ -238,11 +259,10 @@ xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release \
 BUILT_APP="$DERIVED_DATA/Build/Products/Release/$APP_NAME.app"
 [ -d "$BUILT_APP" ] || { echo "✗ 构建产物不存在：$BUILT_APP" >&2; exit 1; }
 
-WORK="$DIST/.work"
-STAGED_APP="$WORK/$APP_NAME.app"
 mkdir -p "$DIST"
-rm -rf "$WORK"
-mkdir -p "$WORK"
+WORK="$(mktemp -d "$DIST/.work.XXXXXX")"
+mkdir "$WORK/src"
+STAGED_APP="$WORK/src/$APP_NAME.app"
 trap 'rm -rf "$WORK"' EXIT
 ditto "$BUILT_APP" "$STAGED_APP"
 xattr -cr "$STAGED_APP"
@@ -258,11 +278,20 @@ BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$STAGED_APP
 [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] \
   || { echo "✗ Sparkle 需要有效的递增构建号：$BUILD_NUMBER" >&2; exit 1; }
 
-ln -s /Applications "$WORK/Applications"
-rm -f "$DMG"
-hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$WORK" -ov -format UDZO "$DMG"
-codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
-codesign --verify --strict --verbose=2 "$DMG"
+swift script/dmg_background.swift "$WORK"
+tiffutil -cathidpicheck "$WORK/bg.png" "$WORK/bg@2x.png" -out "$WORK/bg.tiff"
+create-dmg --volname "$APP_NAME $VERSION" --volicon "$STAGED_APP/Contents/Resources/AppIcon.icns" \
+  --background "$WORK/bg.tiff" --window-pos 200 120 --window-size 600 380 \
+  --icon-size 112 --text-size 13 --icon "$APP_NAME.app" 163 130 --hide-extension "$APP_NAME.app" \
+  --app-drop-link 437 130 --no-internet-enable "$WORK/installer.dmg" "$WORK/src"
+codesign --timestamp --sign "$SIGN_IDENTITY" "$WORK/installer.dmg"
+codesign --verify --strict --verbose=2 "$WORK/installer.dmg"
+mv "$WORK/installer.dmg" "$DMG"
+
+if [ "$PREVIEW" -eq 1 ]; then
+  echo "✓ 本地签名预览（未公证）：$DMG"
+  exit 0
+fi
 
 echo "▸ 提交 Apple 公证（成功上传后不会自动重复提交）"
 if ! SUBMISSION_JSON="$(xcrun notarytool submit "$DMG" \

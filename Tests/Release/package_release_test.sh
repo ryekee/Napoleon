@@ -8,6 +8,15 @@ bash -n "$SCRIPT"
 
 HELP="$(bash "$SCRIPT" --help)"
 grep -F -- "--resume <submission-id>" <<<"$HELP" >/dev/null
+grep -F -- "--preview" <<<"$HELP" >/dev/null
+grep -F -- "--notes <release.md>" <<<"$HELP" >/dev/null
+
+# Invalid preview arguments must stop at usage, before signing or notarization.
+for args in "--preview --resume invalid" "--resume invalid --preview" "--preview --notes README.md" "--notes README.md --preview"; do
+  result=0
+  bash "$SCRIPT" $args --help >/dev/null 2>&1 || result=$?
+  [ "$result" -eq 64 ] || { echo "Expected usage error for $args" >&2; exit 1; }
+done
 
 grep -F 'Developer ID Application: Shenzhen Hiko Technology Co., Ltd. (JQTFJ8P2T7)' "$SCRIPT" >/dev/null
 grep -F 'NOTARY_PROFILE="Hiko-notray"' "$SCRIPT" >/dev/null
