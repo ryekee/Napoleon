@@ -1,101 +1,125 @@
-# Napoleon
+<p align="center">
+  <img src="site/assets/app-icon.png" width="96" height="96" alt="">
+</p>
 
-A native macOS window switcher with window previews, app grouping, and Pinyin search.
+<h1 align="center">Napoleon</h1>
 
-> *Every window has its Waterloo.*
+<p align="center">
+  Use <kbd>⌘</kbd> <kbd>Tab</kbd> to switch between individual windows on macOS.
+</p>
 
-[Website](https://napoleon.ryekee.workers.dev/) ·
-[Download](https://github.com/ryekee/Napoleon/releases/latest) ·
-[FAQ](https://napoleon.ryekee.workers.dev/faqs/) ·
-[Changelog](https://napoleon.ryekee.workers.dev/changelog/)
+<p align="center">
+  <strong><a href="https://github.com/ryekee/Napoleon/releases/latest">Download for macOS</a></strong> ·
+  <a href="https://napoleon.ryekee.workers.dev/">Try the interactive demo</a> ·
+  <a href="https://napoleon.ryekee.workers.dev/faqs/">FAQ</a> ·
+  <a href="https://napoleon.ryekee.workers.dev/changelog/">Changelog</a>
+</p>
 
-Napoleon lives in the menu bar. Hold a shortcut to see your windows, choose the one you
-want, and release to switch. A quick tap takes you straight to the previous window
-without showing the overlay.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/switcher-dark.png">
+    <img src="assets/readme/switcher-light.png" width="680" alt="Napoleon shows two Preview windows and a TextEdit document. Sonoma.heic is selected.">
+  </picture>
+</p>
 
-## Install
+Two images are open in Preview. To go straight to **Sonoma.heic**, hold <kbd>⌘</kbd>,
+press <kbd>Tab</kbd>, type `son`, then release <kbd>⌘</kbd>.
+You can search by window title, app name, or Pinyin. Try `gouwu` to find **购物清单**.
 
-1. Download the DMG from [the latest release](https://github.com/ryekee/Napoleon/releases/latest).
-2. Open it and drag Napoleon into Applications.
-3. Open Napoleon. Try searching the sample windows, then grant **Accessibility** access in System Settings → Privacy & Security.
-4. Enable **Screen Recording** for previews or continue with app icons. Follow the shortcut shown to switch windows.
+## Get started
 
-To revisit the guide, click Napoleon in the menu bar and choose **Quick Start**.
+**macOS 14 Sonoma or later** · Apple silicon and Intel · Free and open source
 
-Requires **macOS 14 Sonoma or later**. The release DMG supports Apple Silicon
-and Intel, uses Developer ID signing, and is notarized by Apple.
+1. [Download the DMG](https://github.com/ryekee/Napoleon/releases/latest), open it, and drag **Napoleon** into **Applications**. The DMG is signed with Developer ID and notarized by Apple.
+2. Launch Napoleon and try the sample windows in **Quick Start**.
+3. In **System Settings → Privacy & Security**, enable **Accessibility** so Napoleon can handle shortcuts and focus windows.
+4. Enable **Screen Recording** for previews and better window detection across desktops, or skip it to switch using app icons.
 
-Napoleon checks for updates daily by default. Click Napoleon in the menu bar
-and choose **Check for Updates** to check at any time. A dot next to the icon
-means an update is available. Choose **View Update** to see what changed,
-update now, postpone, or skip that version.
+Click Napoleon in the menu bar to reopen **Quick Start** or check access in **Settings → Permissions**.
 
-In **Settings → About**, choose whether to check daily, download updates and
-install them when Napoleon quits, or turn off automatic checks. **Check for Updates**
-works in all three modes.
+## Switch windows
 
-## Switch, group, and search
+Tap <kbd>⌘</kbd> <kbd>Tab</kbd> quickly to return to the previous window without showing the switcher.
+Keep <kbd>⌘</kbd> held to browse.
 
-| Action | Default control |
+| Action | Default controls |
 | --- | --- |
-| Switch between all windows | Hold ⌘ and press Tab |
-| Switch within the current app | Hold ⌘ and press the backtick key (\`) |
-| Move through the switcher | Tab / ⇧Tab or arrow keys |
-| Filter windows | Type an app name or window title |
-| Activate a window | Release the shortcut modifier, or click a card |
-| Close a window | Hover over its card and click × in the upper-left corner |
-| Cancel | Esc |
+| Browse all windows | <kbd>⌘</kbd> <kbd>Tab</kbd> |
+| Browse the current app’s windows | <kbd>⌘</kbd> <kbd>&#96;</kbd> (backtick) |
+| Move forward or backward | <kbd>Tab</kbd> or <kbd>⇧</kbd> <kbd>Tab</kbd> |
+| Move around the grid | Arrow keys |
+| Choose a window | Release <kbd>⌘</kbd> or click a card |
+| Cancel | <kbd>Esc</kbd> |
 
-Both switching shortcuts are configurable in Settings.
+**Group by app.** Click the button next to the search field to stack windows by app.
+With a stack selected, keep holding <kbd>⌘</kbd> and press <kbd>&#96;</kbd> to cycle through its windows.
 
-- **Window previews.** See the contents of each window, with app icons as a fallback
-  when a preview is unavailable.
-- **Optional app grouping.** Keep windows separate or group them by app. In grouped mode,
-  use the current-app shortcut to cycle through the selected app's windows. Click × to close the
-  window in the front preview. Right-click a grouped card to see the app name and total window
-  count before closing all its windows, including those filtered out by search.
-- **Quick switching.** Release before the display delay to switch without flashing the
-  overlay. The default delay is 100 ms and can be adjusted.
-- **Pinyin search.** Match Chinese app names and window titles by Pinyin, such as
-  `gouwu` for 购物清单.
-- **Keyboard and mouse.** Navigate the grid with keys or select a window with the pointer.
-- **Spaces and full-screen windows.** Reach windows across Spaces, including desktop
-  windows while working in a full-screen Space. See the limitations below.
-- **Four app languages.** English, 简体中文, 繁體中文, and 日本語.
+**Close a window.** Hover over a card and click **×** to close just the window shown.
+Right-click a stack to see how many windows would close together.
+**Close all windows** includes windows hidden by your search.
 
-The website is also available in [French](https://napoleon.ryekee.workers.dev/fr/),
-[Simplified Chinese](https://napoleon.ryekee.workers.dev/zh-hans/),
-[Traditional Chinese](https://napoleon.ryekee.workers.dev/zh-hant/), and
-[Japanese](https://napoleon.ryekee.workers.dev/ja/). French is currently available on
-the website only.
+## Customize the switcher
 
-## Permissions and privacy
+In **Settings → General**, change either shortcut or choose which windows appear.
+By default, Napoleon shows windows on the current desktop and full-screen apps.
+You can include other desktops, minimized windows, and windows of hidden apps.
+When you’re in a full-screen app, desktop windows appear so you can switch back.
 
-**Accessibility** lets Napoleon handle switching shortcuts and focus windows.
-**Screen Recording** lets it capture window previews; switching still works without it.
+In **Settings → Appearance**, preview different card sizes, group windows, hide titles,
+or match the system appearance. **Display delay** controls how long you can hold the
+shortcut before the switcher appears. The default is 100 ms.
 
-Window previews and diagnostic reports stay on your Mac. Update checks fetch release
-metadata from GitHub. If you choose to export a diagnostic report, you decide whether
-to share it; Napoleon does not upload it automatically.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/appearance-dark.png">
+    <img src="assets/readme/appearance-light.png" width="480" alt="Napoleon’s Appearance settings with two Safari windows grouped in the preview, medium cards, and a 100 ms display delay.">
+  </picture>
+</p>
 
-## Known limitations
+Choose English, 简体中文, 繁體中文, or 日本語 in **Settings → General**.
+You can also read the website in
+[简体中文](https://napoleon.ryekee.workers.dev/zh-hans/),
+[繁體中文](https://napoleon.ryekee.workers.dev/zh-hant/),
+[日本語](https://napoleon.ryekee.workers.dev/ja/), and
+[Français](https://napoleon.ryekee.workers.dev/fr/).
 
-- When Accessibility cannot reach a window on another Space, Napoleon may activate its
-  app without focusing the exact window you selected.
-- With a second display left in a full-screen Space, the list of desktop windows can
-  become stale until you visit a desktop again.
-- Some Java, SDL, and other apps expose incomplete window information to Accessibility.
-- Some window and Space operations use private macOS APIs. Their behavior can change
-  with macOS updates.
+## Updates
 
-For a reproducible problem, [open an issue](https://github.com/ryekee/Napoleon/issues)
-with your macOS version, Napoleon version, affected app, and steps to reproduce it.
-Review any diagnostic report before attaching it.
+Napoleon checks GitHub daily by default. A dot on the menu bar icon means an update
+is ready to review. Choose **View Update** to read the changes, install now, postpone,
+or skip that version.
 
-## Build from source
+In **Settings → About → Automatic updates**, choose **Notify Only** (default),
+**Install on Quit** to download automatically and install when you quit, or **Off**.
+You can still choose **Check for Updates** from the menu bar in any mode.
 
-The default maintainer workflow requires Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen),
-and the project's Developer ID certificate with its private key.
+## Privacy and support
+
+Napoleon processes searches and previews on your Mac. It doesn’t upload diagnostic
+reports automatically. Depending on the issue you select, an exported report can
+include search text and window titles or cached previews. Review the ZIP before sharing it.
+
+<details>
+<summary>Known limitations with Spaces, displays, and some apps</summary>
+
+- If Accessibility can’t reach a window on another Space, Napoleon may bring the app forward without focusing that specific window.
+- With a second display in full screen, the desktop window list can go stale until you visit a desktop again.
+- Some Java and SDL apps expose incomplete window information to Accessibility.
+- Some window and Space operations use private macOS APIs. Their behavior can change with macOS updates.
+
+</details>
+
+[Report a problem](https://github.com/ryekee/Napoleon/issues/new) with your macOS version,
+Napoleon version, the affected app, and steps to reproduce it.
+
+## Development
+
+<details>
+<summary>Build, sign, and run Napoleon</summary>
+
+The maintainer workflow requires Xcode, [XcodeGen](https://github.com/yonaskolb/XcodeGen),
+and the project’s Developer ID certificate and private key. Use a full clone because
+the build number comes from the Git commit count.
 
 ```sh
 git clone https://github.com/ryekee/Napoleon.git
@@ -104,29 +128,29 @@ brew install xcodegen
 ./script/build_and_run.sh --verify
 ```
 
-Use a full clone. The build number comes from the Git commit count, and shallow clones
-are rejected. `project.yml` is the build configuration source; the helper regenerates
-the Xcode project before building.
-
-Debug and Release use the same signing identity:
+The helper regenerates the Xcode project from [project.yml](project.yml) and builds
+into `build/`. Debug and Release share the same signing identity and bundle ID.
 
 ```text
 Developer ID Application: Shenzhen Hiko Technology Co., Ltd. (JQTFJ8P2T7)
 Bundle ID: com.napoleon.Napoleon
 ```
 
-The helper builds into `build/`, verifies the signature and, when present, the installed
-`/Applications/Napoleon.app` designated requirement, then replaces the running instance.
-If the build or signature check fails, it leaves the existing instance running. It does
-not overwrite the installed app in `/Applications`.
+Before replacing the running instance, the helper verifies the signature and checks
+the designated requirement of `/Applications/Napoleon.app` if installed. A build or
+signature failure leaves the current instance running. The installed app stays intact.
 
-The default helper cannot run without that signing identity. Contributors without access
-to it need their own signing setup for a separate fork. Do not substitute a self-signed or
-ad-hoc identity for the maintainer workflow, or reset privacy permissions to bypass a
-signature mismatch. Matching signatures does not by itself verify Accessibility or Screen
-Recording access; check both in the running app.
+For a separate fork, configure your own signing identity. Keep the maintainer workflow
+on Developer ID and don’t reset privacy permissions to work around signature failures.
+Verify Accessibility and Screen Recording separately in the running app.
 
-### Tests
+See [RELEASING.md](RELEASING.md) for signed distribution builds and notarization.
+Packaging alone does not publish a GitHub Release.
+
+</details>
+
+<details>
+<summary>Run tests and check window switching</summary>
 
 ```sh
 xcodegen generate
@@ -134,16 +158,16 @@ xcodebuild -project Napoleon.xcodeproj -scheme NapoleonCore -destination 'platfo
 xcodebuild -project Napoleon.xcodeproj -scheme Napoleon -destination 'platform=macOS' test
 ```
 
-`NapoleonCore` contains window filtering, ordering, selection, and registry logic.
-Automated tests cover these rules and parts of the app layer. In the running app,
-check Accessibility and Screen Recording separately. Verify that the shortcut opens
-the switcher, Escape cancels, and releasing the modifier focuses the selected window.
-Check previews with and without capture access, then repeat on another Space and
-from a full-screen app.
+`NapoleonCore` covers window filtering, ordering, selection, and registry logic.
+The app tests cover parts of the macOS integration. In the running app, verify that
+the shortcut opens the switcher, Esc cancels, and releasing the modifier focuses
+the selected window. Check previews with and without capture access, then repeat
+on another Space and from a full-screen app.
 
-For signed distribution builds and notarization, see [RELEASING.md](RELEASING.md).
-Packaging does not publish a GitHub Release.
+</details>
 
 ## License
 
-[GNU AGPL v3.0](LICENSE). Copyright © 2026 Ryekee.
+[GNU AGPL v3.0](LICENSE) · Copyright © 2026 Ryekee.
+
+*Every window has its Waterloo.*
