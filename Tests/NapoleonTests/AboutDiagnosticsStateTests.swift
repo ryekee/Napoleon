@@ -32,24 +32,30 @@ import Testing
         #expect(rebuiltView.presentation.beginPreparation())
     }
 
-    @Test func disclosuresStateThatRawTextAndCachedImagesMayExposePaths() {
-        let english = Locale(identifier: "en")
+    private func localizedBundle(_ language: String) throws -> Bundle {
+        let app = Bundle(for: AboutDiagnosticsPresentation.self)
+        let url = try #require(app.url(forResource: language, withExtension: "lproj"))
+        return try #require(Bundle(url: url))
+    }
+
+    @Test func disclosuresStateThatRawTextAndCachedImagesMayExposePaths() throws {
+        let english = try localizedBundle("en")
 
         #expect(
-            AboutDiagnosticsPresentation.privacyDisclosure(for: .search, locale: english)
+            AboutDiagnosticsPresentation.privacyDisclosure(for: .search, bundle: english)
                 == "Adds raw search text and matching window titles. Napoleon does not separately read file paths or images, but the text itself may contain file names or paths."
         )
         #expect(
-            AboutDiagnosticsPresentation.privacyDisclosure(for: .thumbnail, locale: english)
+            AboutDiagnosticsPresentation.privacyDisclosure(for: .thumbnail, bundle: english)
                 == "Adds cached window images. Napoleon does not separately add search text, window titles, or file paths, but they may appear in the images. No new screenshots are taken."
         )
     }
 
     @Test func settingsActionButtonsUseTheSameSizeAcrossLabels() {
-        let updateButton = NSHostingView(rootView: SettingsActionButton(action: {}) {
+        let updateButton = NSHostingView(rootView: SettingsActionButton(width: SettingsKeycap.menuWidth, action: {}) {
             Text("Check for Updates")
         })
-        let diagnosticsButton = NSHostingView(rootView: SettingsActionButton(action: {}) {
+        let diagnosticsButton = NSHostingView(rootView: SettingsActionButton(width: SettingsKeycap.menuWidth, action: {}) {
             Text("Share data...")
         })
 
@@ -135,12 +141,7 @@ import Testing
 
         for message in messages {
             for (localeIdentifier, expected) in message.translations {
-                let appBundle = Bundle(for: AboutDiagnosticsPresentation.self)
-                let localizationURL = try #require(
-                    appBundle.url(forResource: localeIdentifier, withExtension: "lproj")
-                )
-                let localizedBundle = try #require(Bundle(url: localizationURL))
-                let localized = localizedBundle.localizedString(
+                let localized = try localizedBundle(localeIdentifier).localizedString(
                     forKey: message.key,
                     value: nil,
                     table: "Localizable"
@@ -181,7 +182,8 @@ import Testing
             appVersion: "0.2.0",
             appBuild: "39"
         )
-        let url = try #require(draft.url(locale: Locale(identifier: "en")))
+        let english = try localizedBundle("en")
+        let url = try #require(draft.url(bundle: english))
         let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
         let query = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value) })
 

@@ -8,10 +8,10 @@ struct DiagnosticEmailDraft {
     let appVersion: String
     let appBuild: String
 
-    func url(locale: Locale = .current) -> URL? {
+    func url(bundle: Bundle = .main) -> URL? {
         let template = String(
             localized: "System model: %@\nmacOS version: %@\nNapoleon version: %@ (build %@)\n\nPlease attach the diagnostic ZIP opened in Finder. Napoleon does not upload it automatically.",
-            locale: locale
+            bundle: bundle
         )
         let body = String(format: template, systemModel, macOSVersion, appVersion, appBuild)
         var components = URLComponents()
@@ -94,22 +94,22 @@ final class AboutDiagnosticsPresentation: ObservableObject {
         }
     }
 
-    static func privacyDisclosure(for issue: DiagnosticIssue, locale: Locale = .current) -> String {
+    static func privacyDisclosure(for issue: DiagnosticIssue, bundle: Bundle = .main) -> String {
         switch issue {
         case .general:
             String(
                 localized: "Includes app names, Bundle IDs, window counts and IDs, permission states, hotkey events, durations, and error codes. Excludes window titles, searches, file paths, and images.",
-                locale: locale
+                bundle: bundle
             )
         case .search:
             String(
                 localized: "Adds raw search text and matching window titles. Napoleon does not separately read file paths or images, but the text itself may contain file names or paths.",
-                locale: locale
+                bundle: bundle
             )
         case .thumbnail:
             String(
                 localized: "Adds cached window images. Napoleon does not separately add search text, window titles, or file paths, but they may appear in the images. No new screenshots are taken.",
-                locale: locale
+                bundle: bundle
             )
         }
     }
@@ -142,131 +142,121 @@ final class AboutDiagnosticsPresentation: ObservableObject {
     }
 }
 
+extension UpdateMode {
+    var menuTitle: String {
+        switch self {
+        case .manual: String(localized: "Off")
+        case .notify: String(localized: "Notify Only")
+        case .install: String(localized: "Install on Quit")
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .manual: String(localized: "Check for updates manually")
+        case .notify: String(localized: "Check daily and notify me")
+        case .install: String(localized: "Download and install on quit")
+        }
+    }
+}
+
+extension DiagnosticIssue {
+    var menuTitle: String {
+        switch self {
+        case .general: String(localized: "General")
+        case .search: String(localized: "Search")
+        case .thumbnail: String(localized: "Thumbnails")
+        }
+    }
+}
+
 /// 设置窗口的「关于」页包含版本、应用内更新和诊断入口。
 struct AboutView: View {
     @ObservedObject var updateChecker: UpdateChecker
     @ObservedObject var diagnostics: DiagnosticsService
     @ObservedObject var presentation: AboutDiagnosticsPresentation
 
-    /// App 图标。
-    ///
-    /// **不用 `NSApp.applicationIconImage`**：Napoleon 是 `.accessory`（`LSUIElement`）App，没有
-    /// Dock 图标，这个属性对 agent App 不保证返回 bundle 图标（实测拿不到，「关于」页因此一片空白）。
-    /// 改为直接按名字取资产目录里的 `AppIcon`，取不到再退回 `NSWorkspace` 按 bundle 路径要图标——
-    /// 后者只要 App 装在磁盘上就一定有结果。
-    private static var appIcon: NSImage? {
-        NSImage(named: "AppIcon")
-            ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
-    }
-
     var body: some View {
-        VStack(spacing: 0) {
-            identity
-            Divider()
-            updateSection
-            Divider()
-            diagnosticsSection
-        }
-        // 只横向撑满：纵向要报自己的自然高度，窗口才能按内容收到刚好的尺寸
-        // （见 `SettingsWindowController.resizeWindow`）。写 `maxHeight: .infinity` 会让
-        // `fittingSize` 报出一个被撑大的值，「关于」页底部就会留一大片空白。
-        .frame(maxWidth: .infinity, alignment: .top)
-    }
-
-    // MARK: - 应用身份
-
-    private var identity: some View {
-        VStack(spacing: 8) {
-            if let icon = Self.appIcon {
-                Image(nsImage: icon)
-                    .resizable()
-                    .frame(width: 72, height: 72)
+        SettingsCard {
+            HStack {
+                SettingsBrand { Text(verbatim: "Every window has its Waterloo.") }
+                Spacer()
+                Text(verbatim: "\(updateChecker.currentVersion) (\(updateChecker.currentBuild))")
+                    .monospacedDigit()
+                    .foregroundStyle(SettingsPalette.secondary)
+                    .textSelection(.enabled)
+                    .accessibilityLabel(Text("Version \(updateChecker.currentVersion) (build \(updateChecker.currentBuild))"))
             }
-            Text(verbatim: "Napoleon")   // App 名不翻译，同下面的 slogan
-                .font(.title2.weight(.semibold))
-            Text("Version \(updateChecker.currentVersion) (build \(updateChecker.currentBuild))")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                // 版本号常被用来报问题，做成可选中复制。
-                .textSelection(.enabled)
-            // `verbatim:` = 不查本地化表，四种语言下都显示这句英文原文（产品 slogan，
-            // 跟 App 名一样不翻译）。
-            Text(verbatim: "Every window has its Waterloo.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 24)
+        updateSection
+        diagnosticsSection
     }
-
-    // MARK: - 更新
 
     private var updateSection: some View {
         let checking = updateChecker.status == .checking
-        return HStack {
-            updateStatusLabel
-            Spacer()
-            SettingsActionButton(action: checking ? updateChecker.cancelCheck : updateChecker.check) {
-                if checking {
-                    Text("Cancel")
-                } else {
-                    Text("Check for Updates")
+        return SettingsCard {
+            HStack(spacing: 12) {
+                updateStatusLabel
+                Spacer()
+                SettingsActionButton(width: SettingsKeycap.menuWidth,
+                                     action: checking ? updateChecker.cancelCheck : updateChecker.check) {
+                    if checking {
+                        Text("Cancel")
+                    } else if case .available = updateChecker.status {
+                        Text("View Update")
+                    } else {
+                        Text("Check for Updates")
+                    }
                 }
+                .accessibilityIdentifier(checking ? "about.cancelUpdateCheck" : "about.checkForUpdates")
+                .disabled(!checking && !updateChecker.canCheckForUpdates)
             }
-            .accessibilityIdentifier(checking ? "about.cancelUpdateCheck" : "about.checkForUpdates")
-            .disabled(!checking && !updateChecker.canCheckForUpdates)
+            SettingsDivider()
+            HStack {
+                Text("Automatic updates")
+                Spacer()
+                SettingsMenu(title: "Automatic updates",
+                             selection: Binding(get: { updateChecker.mode }, set: updateChecker.setMode),
+                             options: UpdateMode.allCases, name: \.menuTitle)
+                .help(updateChecker.mode.help)
+                .accessibilityHint(Text(verbatim: updateChecker.mode.help))
+                .accessibilityIdentifier("about.updateMode")
+            }
         }
-        .padding(20)
     }
 
     @ViewBuilder
     private var updateStatusLabel: some View {
         switch updateChecker.status {
         case .idle:
-            Label("Software Update", systemImage: "arrow.triangle.2.circlepath")
+            SettingsLabel("Software Update", icon: .download)
         case .checking:
             HStack {
                 ProgressView().controlSize(.small)
                 Text("Checking…")
             }
+        case .available(let version):
+            SettingsLabel("Napoleon \(version) available", icon: .download)
         case .upToDate:
-            Label("You are up to date", systemImage: "checkmark.circle")
+            Label("You are up to date", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green).labelStyle(.titleAndIcon)
         case .failed(let message):
             Label(message, systemImage: "exclamationmark.triangle")
-                .lineLimit(1)
-                .help(message)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(SettingsPalette.accent)
         }
     }
 
-    // MARK: - 诊断
-
     private var diagnosticsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Diagnostics")
-                .font(.headline)
-
+        SettingsCard {
             HStack {
-                Picker("Issue to diagnose", selection: Binding(
-                    get: { presentation.selectedIssue },
-                    set: { newIssue in
-                        guard presentation.selectIssue(newIssue) else { return }
-                        diagnostics.selectIssue(newIssue)
-                    }
-                )) {
-                    ForEach(DiagnosticIssue.allCases) { issue in
-                        Text(issueTitle(issue)).tag(issue)
-                    }
-                }
-                .accessibilityIdentifier("about.issuePicker")
-                .disabled(presentation.isPreparing)
-
+                SettingsLabel("Diagnostics", icon: .activity)
                 Spacer()
-
-                SettingsActionButton(action: prepareDiagnosticsEmail) {
+                SettingsActionButton(width: SettingsKeycap.menuWidth, action: prepareDiagnosticsEmail) {
                     HStack(spacing: 6) {
                         if presentation.isPreparing {
-                            ProgressView()
-                                .controlSize(.small)
+                            ProgressView().controlSize(.small)
                             Text("Preparing…")
                         } else {
                             Text("Share data...")
@@ -276,39 +266,38 @@ struct AboutView: View {
                 .accessibilityIdentifier("about.prepareEmail")
                 .disabled(presentation.isPreparing)
             }
-
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "hand.raised")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+            SettingsDivider()
+            HStack {
+                Text("Issue type")
+                Spacer()
+                SettingsMenu(title: "Issue type", selection: Binding(
+                    get: { presentation.selectedIssue },
+                    set: { newIssue in
+                        guard presentation.selectIssue(newIssue) else { return }
+                        diagnostics.selectIssue(newIssue)
+                    }
+                ), options: DiagnosticIssue.allCases, name: \.menuTitle)
+                .accessibilityIdentifier("about.issuePicker")
+                .disabled(presentation.isPreparing)
+            }
+            SettingsDivider()
+            HStack(alignment: .top, spacing: 10) {
+                SettingsIcon.shield.image()
                 Text(verbatim: issuePrivacyDescription)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(SettingsPalette.secondary)
+                    .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
             if presentation.isRecordingSearchDetails {
                 Label("Recording search details", systemImage: "record.circle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+                    .font(.callout).foregroundStyle(SettingsPalette.accent).padding(.top, 10)
             }
-
             if let error = presentation.error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .font(.callout).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
             }
-
-        }
-        .padding(20)
-    }
-
-    private func issueTitle(_ issue: DiagnosticIssue) -> LocalizedStringKey {
-        switch issue {
-        case .general: "General issue"
-        case .search: "Search issue"
-        case .thumbnail: "Thumbnail issue"
         }
     }
 

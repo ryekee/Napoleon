@@ -159,6 +159,7 @@ final class AppServices {
         self.settingsWindow = settingsWindow
 
         menuBar = MenuBarController(
+            updateChecker: updateChecker,
             permissions: permissions,
             settings: settings,
             onOpenSettings: { settingsWindow.show() },

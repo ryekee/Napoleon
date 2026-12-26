@@ -25,8 +25,13 @@ To revisit the guide, click Napoleon in the menu bar and choose **Quick Start…
 Requires **macOS 14 Sonoma or later**. The release DMG supports Apple Silicon
 and Intel, uses Developer ID signing, and is notarized by Apple.
 
-For in-app updates, use **Settings → About → Check for Updates**. Napoleon downloads
-the update and offers to install and relaunch when it is ready.
+Napoleon checks for updates daily by default. A dot next to the menu bar icon
+means an update is available. Open the menu to see what changed, update now,
+postpone, or skip that version.
+
+In **Settings → About**, choose whether to check daily, download updates and
+install them when Napoleon quits, or turn off automatic checks. **Check for Updates**
+works in all three modes.
 
 ## Switch, group, and search
 

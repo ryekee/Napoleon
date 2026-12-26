@@ -11,6 +11,21 @@ import Testing
         }
     }
 
+    @Test func settingsMenuOptionsFitWithoutTruncation() {
+        let updates = UpdateMode.allCases.map(\.menuTitle)
+        let issues = DiagnosticIssue.allCases.map(\.menuTitle)
+        let languages = AppLanguage.allCases.map(\.displayName)
+        for titles in [updates, issues, languages] {
+            #expect(Set(titles).count == titles.count)
+            for title in titles {
+                let label = SettingsMenuLabel(name: title)
+                    .font(SettingsKeycap.font).fontDesign(.rounded).fixedSize()
+                let width = NSHostingView(rootView: label).fittingSize.width
+                #expect(width <= SettingsKeycap.menuWidth, "\(title) needs \(width) pt")
+            }
+        }
+    }
+
     @Test func recorderRemainsAccessibleAndResumesShortcutsOnRemoval() throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 50),
                               styleMask: .titled, backing: .buffered, defer: false)

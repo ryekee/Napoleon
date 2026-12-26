@@ -7,6 +7,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// 缺权限时的警示图标点数（SF Symbol 需要显式给尺寸；自定义模板图的尺寸已经烘进资产里）。
     private static let symbolPointSize: CGFloat = 15
 
+    private let updateChecker: UpdateChecker
     private let statusItem: NSStatusItem
     private let permissions: PermissionsManager
     private let settings: SettingsStore
@@ -16,11 +17,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var cancellables: Set<AnyCancellable> = []
 
     init(
+        updateChecker: UpdateChecker,
         permissions: PermissionsManager,
         settings: SettingsStore,
         onOpenSettings: @escaping () -> Void,
         onOpenGuide: @escaping () -> Void
     ) {
+        self.updateChecker = updateChecker
         self.permissions = permissions
         self.settings = settings
         self.onOpenSettings = onOpenSettings
@@ -34,6 +37,21 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         statusItem.button?.toolTip = String(localized: "Napoleon — window switcher")
 
         updateIcon()
+
+        updateChecker.$status
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] status in
+                guard let self else { return }
+                if case .available = status {
+                    statusItem.button?.imagePosition = .imageLeading
+                    statusItem.button?.title = " •"
+                } else {
+                    statusItem.button?.title = ""
+                    statusItem.button?.imagePosition = .imageOnly
+                }
+                if permissions.isMenuVisible, let menu = statusItem.menu { rebuildMenu(menu) }
+            }
+            .store(in: &cancellables)
 
         // 权限状态变化要立刻反映到图标上（缺辅助功能时显示警示，见 `updateIcon`）。
         // `PermissionsManager` 是 `ObservableObject`，`objectWillChange` 在属性**将要**变化时
@@ -124,6 +142,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        if case .available(let version) = updateChecker.status {
+            menu.addItem(actionItem(title: String(localized: "Napoleon \(version) available"),
+                                    action: #selector(showUpdate)))
+        }
+
         let settingsItem = actionItem(
             title: String(localized: "Settings…"),
             action: #selector(openSettings)
@@ -177,6 +200,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func openScreenRecordingSettings() {
         permissions.openScreenRecordingSettings()
+    }
+
+    @objc private func showUpdate() {
+        updateChecker.check()
     }
 
     @objc private func openSettings() {

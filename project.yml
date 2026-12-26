@@ -40,6 +40,7 @@ targets:
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_FILE: "$(DERIVED_FILE_DIR)/Napoleon-Info.plist"
     info:
       path: Resources/Info.plist        # 由下方 properties 生成
       properties:
@@ -47,8 +48,10 @@ targets:
         CFBundleDevelopmentRegion: en
         SUFeedURL: https://github.com/ryekee/Napoleon/releases/latest/download/appcast.xml
         SUPublicEDKey: "DUYYQplY2rgktHYQBhL0+tx9HS7tKvKD/mSaOvn6pYw="
-        SUEnableAutomaticChecks: false
-        SUAllowsAutomaticUpdates: false
+        SUEnableAutomaticChecks: true
+        SUScheduledCheckInterval: 86400
+        # Sparkle 仅在自动检查开启时允许自动安装，默认先询问用户。
+        SUAutomaticallyUpdate: false
         SUVerifyUpdateBeforeExtraction: true
         SURequireSignedFeed: true
         # About 显示此版本。Sparkle 用下方的递增构建号比较是否有更新。
@@ -57,42 +60,27 @@ targets:
         # 值只是占位；拿不到 git（比如下载 zip 源码构建）时它会原样留在产物里。
         CFBundleVersion: "0"
         NSHumanReadableCopyright: "© 2026 Ryekee"
-    # 构建号 = git 提交数。Xcode 不会自动递增构建号，写死在 project.yml 里则永远是同一个数字，
-    # 「我跑的是不是最新构建」就无从判断。用提交数是因为它单调递增、可复现（同一个 commit 永远
-    # 得到同一个构建号）、且不需要往仓库里回写任何东西。
-    #
-    # 改的是 XcodeGen 生成的**源** Info.plist（`Resources/Info.plist`，已 gitignore，不会污染
-    # 仓库），而不是产物里的那份：产物 plist 要到打包阶段才存在，postCompile 时改会报
-    # 「Entry Does Not Exist」；而 postBuild 又在代码签名**之后**，那时改包内容会直接让签名失效。
-    # 放在 preBuild 改源文件，后续的 Process Info.plist 自然带上新值，签名也照常覆盖它。
+    # XcodeGen 会重写 Resources/Info.plist。每个构建单独生成输入，避免并行打包时
+    # 把另一个任务的构建号重置为 0，导致 Sparkle 把旧版当作更新。
     preBuildScripts:
       - name: Stamp build number from git
-        basedOnDependencyAnalysis: false   # 无输出产物，本来就该每次构建都跑
+        basedOnDependencyAnalysis: false
+        inputFiles: ["$(SRCROOT)/Resources/Info.plist"]
+        outputFiles: ["$(DERIVED_FILE_DIR)/Napoleon-Info.plist"]
         script: |
           set -eu
-          PLIST="$SRCROOT/Resources/Info.plist"
-
-          # 拿不到 git 就**不写**，保留占位值。原先是 `|| echo 0`，那会让构建号从 5 静默倒退到
-          # 0——构建号倒退对 LaunchServices 的「同一 bundle 哪份更新」判定有影响，将来接上
-          # Sparkle 根据构建号判断能否升级，不能静默使用错误的构建号。
+          PLIST="$SCRIPT_OUTPUT_FILE_0"
+          cp "$SCRIPT_INPUT_FILE_0" "$PLIST"
           if ! BUILD=$(git -C "$SRCROOT" rev-list --count HEAD 2>/dev/null); then
-            echo "warning: 不在 git 仓库里（或没有 git），CFBundleVersion 保持占位值不变"
+            echo "warning: 缺少 git 历史，保留占位构建号并关闭自动检查"
+            /usr/bin/plutil -replace SUEnableAutomaticChecks -bool false "$PLIST"
             exit 0
           fi
-
-          # 浅克隆是最坏的一种：不报错、不为零，安安静静给出一个错的小数字（--depth 1 就是 1）。
-          # 这种情况必须响亮地失败——发布构建绝不该带着一个错的构建号出门。
           if [ "$(git -C "$SRCROOT" rev-parse --is-shallow-repository)" = "true" ]; then
             echo "error: 浅克隆下 git 提交数不是真实构建号；请用完整克隆构建" >&2
             exit 1
           fi
-
-          # 值没变就不写：PlistBuddy 无条件写会改 mtime，害得每次增量构建都重跑
-          # Process Info.plist 并重新签名。
-          CURRENT=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST" 2>/dev/null || echo "")
-          if [ "$CURRENT" != "$BUILD" ]; then
-            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$PLIST"
-          fi
+          /usr/bin/plutil -replace CFBundleVersion -string "$BUILD" "$PLIST"
     scheme:
       testTargets: [NapoleonTests]      # 让 `Napoleon` scheme 的 test action 挂上 App 层单测
   NapoleonCore:
